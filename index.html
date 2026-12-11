@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2f6f5e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="記帳本">
+  <title>記帳本</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css?v=4">
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="page-title">記帳</h1>
+    <div id="budget-strip" class="budget-strip" hidden></div>
+  </header>
+
+  <main id="view" class="view"></main>
+
+  <nav class="tabbar">
+    <a href="#/add" data-tab="add"><span>✏️</span>記帳</a>
+    <a href="#/list" data-tab="list"><span>📒</span>明細</a>
+    <a href="#/stats" data-tab="stats"><span>📊</span>統計</a>
+    <a href="#/budget" data-tab="budget"><span>🎯</span>預算</a>
+    <a href="#/settings" data-tab="settings"><span>⚙️</span>設定</a>
+  </nav>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="modal" class="modal" hidden><div class="modal-box" id="modal-box"></div></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

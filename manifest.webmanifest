@@ -1,0 +1,15 @@
+{
+  "name": "記帳本",
+  "short_name": "記帳本",
+  "description": "手機記帳：手動輸入、掃電子發票、AI 辨識收據、期間統計與預算追蹤",
+  "lang": "zh-Hant",
+  "start_url": "./index.html#/add",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f4ef",
+  "theme_color": "#2f6f5e",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

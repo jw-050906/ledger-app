@@ -1,0 +1,92 @@
+// 用 Claude 辨識發票／收據照片（API 金鑰只存在本機，直接由瀏覽器呼叫）
+import { db } from './db.js';
+
+export const AI_MODELS = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5（最準確，預設）' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5（較省）' },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5（最省、最快）' },
+];
+
+let sdkPromise;
+function loadSdk() {
+  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk');
+  return sdkPromise;
+}
+
+// 縮小並轉成 JPEG base64，降低上傳量與費用
+export async function imageToBase64(file, maxSide = 1600) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+
+export async function recognizeReceipt(file, categories) {
+  const apiKey = await db.getSetting('apiKey');
+  if (!apiKey) throw new Error('請先到「設定」填入 Claude API 金鑰');
+  const model = await db.getSetting('aiModel', AI_MODELS[0].id);
+
+  const [{ default: Anthropic }, data] = await Promise.all([loadSdk(), imageToBase64(file)]);
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+
+  const catIds = categories.map(c => c.id);
+  const schema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      is_receipt: { type: 'boolean', description: '照片是否為發票或收據' },
+      date: { type: 'string', description: '消費日期 YYYY-MM-DD（西元；民國年請加 1911），看不出來就留空字串' },
+      store: { type: 'string', description: '店家名稱' },
+      total: { type: 'number', description: '應付總金額（新台幣）' },
+      invoice_no: { type: 'string', description: '發票號碼（兩個英文字母+8位數字），沒有就留空字串' },
+      category: { type: 'string', enum: catIds, description: '最適合的支出分類 id' },
+      items: {
+        type: 'array',
+        items: {
+          type: 'object', additionalProperties: false,
+          properties: { name: { type: 'string' }, qty: { type: 'number' }, price: { type: 'number', description: '單價' } },
+          required: ['name', 'qty', 'price'],
+        },
+      },
+    },
+    required: ['is_receipt', 'date', 'store', 'total', 'invoice_no', 'category', 'items'],
+  };
+
+  const catList = categories.map(c => `${c.id}=${c.name}`).join('、');
+  const params = {
+    model,
+    max_tokens: 4000,
+    output_config: { format: { type: 'json_schema', schema } },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
+        { type: 'text', text:
+          `這是一張台灣的發票或收據照片。請讀出消費日期、店家、總金額、發票號碼與品項，並從以下分類挑一個最適合的：${catList}。` +
+          `金額以收據上的「總計／應付」為準。今天是 ${new Date().toISOString().slice(0, 10)}。` },
+      ],
+    }],
+  };
+
+  let res;
+  if (model === 'claude-haiku-5-5') {
+    res = await client.messages.create(params);
+  } else {
+    // Opus / Sonnet 若被安全機制拒絕，伺服器端自動改用備援模型
+    res = await client.beta.messages.create({
+      ...params,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+    });
+  }
+
+  if (res.stop_reason === 'refusal') throw new Error('AI 無法處理這張照片，請改用手動輸入');
+  const text = res.content.find(b => b.type === 'text')?.text;
+  if (!text) throw new Error('AI 沒有回傳結果');
+  const out = JSON.parse(text);
+  if (!out.is_receipt) throw new Error('照片看起來不是發票或收據');
+  return out;
+}

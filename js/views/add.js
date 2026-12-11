@@ -1,0 +1,172 @@
+import { getCategories } from '../categories.js';
+import { $, $$, esc, money, ymd, toast } from '../util.js';
+import { saveTx } from './tx-form.js';
+import { startQrScan, startPhotoAi } from './scan.js';
+import { db } from '../db.js';
+import { suggestCategory } from '../rules.js';
+import { compressPhoto } from '../photos.js';
+import { openQuickEditor } from './manage.js';
+
+const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), note: '', catTouched: false, photos: [] };
+
+// 內建的備註建議（還沒有記帳紀錄時也有選項可點）
+const DEFAULT_NOTES = {
+  food: ['早餐', '午餐', '晚餐', '飲料', '宵夜', '點心', '咖啡', '超商'],
+  transport: ['捷運', '公車', '加油', '停車費', '計程車', '高鐵', '台鐵', '悠遊卡儲值'],
+  daily: ['衛生紙', '清潔用品', '洗髮沐浴', '超市採買'],
+  shopping: ['衣服', '鞋子', '3C', '網購', '化妝保養'],
+  fun: ['電影', '遊戲', '唱歌', '旅遊', '訂閱'],
+  home: ['房租', '水費', '電費', '瓦斯費', '管理費', '家具'],
+  medical: ['看診', '藥品', '牙醫', '保健食品'],
+  edu: ['書籍', '課程', '文具'],
+  bills: ['電話費', '網路費', '保險', '信用卡費'],
+  social: ['聚餐', '禮物', '紅包', '請客'],
+  other: [],
+  salary: ['月薪', '加班費'],
+  bonus: ['年終', '績效獎金', '三節獎金'],
+  invest: ['股利', '利息', '股票獲利'],
+  'income-other': ['退款', '發票中獎', '二手出售'],
+};
+
+// 統計過去備註的使用次數：{ 分類id: { 備註: 次數 } }
+async function noteHistory() {
+  const h = {};
+  for (const t of await db.all('transactions')) {
+    const n = (t.note || '').trim();
+    if (!n || n.length > 12) continue;
+    (h[t.categoryId] ||= {})[n] = (h[t.categoryId][n] || 0) + 1;
+  }
+  return h;
+}
+
+function notesFor(catId, history, max = 8) {
+  const used = Object.entries(history[catId] || {}).sort((a, b) => b[1] - a[1]).map(e => e[0]);
+  return [...new Set([...used, ...(DEFAULT_NOTES[catId] || [])])].slice(0, max);
+}
+
+function evalExpr(expr) {
+  // 只允許數字與 + -，簡單加減計算（例如 120+35）
+  const parts = expr.match(/[+-]?\d+(\.\d+)?/g) || [];
+  return parts.reduce((s, p) => s + Number(p), 0);
+}
+
+export async function renderAdd(root) {
+  const cats = await getCategories(state.type);
+  if (!cats.some(c => c.id === state.categoryId)) state.categoryId = cats[0].id;
+  const quick = (await db.all('quick')).sort((a, b) => a.order - b.order);
+  const allCats = Object.fromEntries((await getCategories()).map(c => [c.id, c]));
+
+  root.innerHTML = `
+    <div class="scan-actions">
+      <button class="btn" id="btn-qr">📷 掃電子發票</button>
+      <button class="btn" id="btn-ai">🤖 拍照 AI 辨識</button>
+    </div>
+    <div class="chips">
+      ${quick.map(q => `<button class="chip" data-quick="${q.id}">${allCats[q.categoryId]?.icon || ''} ${esc(q.label)}<strong>${money(q.amount)}</strong></button>`).join('')}
+      <button class="chip ghost" id="add-quick">＋ 常用</button>
+    </div>
+    <div class="card">
+      <h2 style="margin-bottom:8px">✏️ 手動輸入</h2>
+      <div class="seg">
+        <button data-type="expense" class="${state.type === 'expense' ? 'on' : ''}">支出</button>
+        <button data-type="income" class="${state.type === 'income' ? 'on' : ''}">收入</button>
+      </div>
+      <div class="amount-display ${state.type}" id="amount">${esc(state.expr) || '0'}</div>
+      <div class="cat-grid">${cats.map(c => `
+        <button data-cat="${c.id}" class="${c.id === state.categoryId ? 'on' : ''}"><span class="ic">${c.icon}</span>${esc(c.name)}</button>`).join('')}
+      </div>
+      <div class="row" style="margin-top:10px">
+        <input class="inp" id="date" type="date" value="${state.date}" style="flex:0 0 46%">
+        <input class="inp grow" id="note" placeholder="備註（選填）" value="${esc(state.note)}">
+        <label class="btn sm" style="flex:none;padding:10px" title="附照片">📎${state.photos.length ? ' ' + state.photos.length : ''}
+          <input type="file" accept="image/*" multiple id="photo" hidden></label>
+      </div>
+      <div class="chips note-chips" id="note-chips" style="margin:8px 0 0"></div>
+      <div class="keypad">
+        ${['7', '8', '9', '⌫', '4', '5', '6', '+', '1', '2', '3', '-', '00', '0', '.'].map(k =>
+          `<button data-k="${k}" class="${'⌫+-'.includes(k) ? 'op' : ''}">${k}</button>`).join('')}
+        <button data-k="ok" class="ok" style="grid-row:auto">✓</button>
+      </div>
+    </div>
+  `;
+
+  const amountEl = $('#amount', root);
+  const refresh = () => { amountEl.textContent = state.expr || '0'; };
+
+  $$('[data-type]', root).forEach(b => b.onclick = () => { state.type = b.dataset.type; renderAdd(root); });
+  // 備註常用選項：依目前分類，先列你最常用的備註，再補內建建議
+  const history = await noteHistory();
+  const noteEl = $('#note', root);
+  const drawNoteChips = () => {
+    const notes = notesFor(state.categoryId, history);
+    $('#note-chips', root).innerHTML = notes.map(n =>
+      `<button class="chip${n === state.note ? ' on' : ''}" data-note="${esc(n)}">${esc(n)}</button>`).join('');
+    $$('[data-note]', root).forEach(b => b.onclick = () => {
+      state.note = state.note === b.dataset.note ? '' : b.dataset.note; // 再點一次取消
+      noteEl.value = state.note;
+      drawNoteChips();
+    });
+  };
+  drawNoteChips();
+
+  $$('[data-cat]', root).forEach(b => b.onclick = () => {
+    state.categoryId = b.dataset.cat; state.catTouched = true;
+    $$('[data-cat]', root).forEach(x => x.classList.toggle('on', x === b));
+    drawNoteChips();
+  });
+  $('#date', root).onchange = e => { state.date = e.target.value || ymd(); };
+  noteEl.oninput = e => { state.note = e.target.value; drawNoteChips(); };
+  // 輸入備註後，依學到的習慣自動選分類（手動點過分類就不動）
+  $('#note', root).onchange = async () => {
+    if (state.catTouched) return;
+    const c = await suggestCategory({ note: state.note, type: state.type });
+    if (c && cats.some(x => x.id === c)) {
+      state.categoryId = c;
+      $$('[data-cat]', root).forEach(x => x.classList.toggle('on', x.dataset.cat === c));
+      drawNoteChips();
+    }
+  };
+  $('#photo', root).onchange = async e => {
+    for (const f of e.target.files) state.photos.push(await compressPhoto(f));
+    toast(`已附 ${state.photos.length} 張照片，記帳時一起存`);
+    renderAdd(root);
+  };
+  $$('[data-quick]', root).forEach(b => b.onclick = async () => {
+    const q = await db.get('quick', Number(b.dataset.quick));
+    await saveTx({ type: q.type, amount: q.amount, categoryId: q.categoryId, date: ymd(), note: q.note || q.label, source: 'quick' });
+    toast(`已記錄 ${q.label} ${money(q.amount)}（可在明細修改）`);
+  });
+  $('#add-quick', root).onclick = () => openQuickEditor({ type: state.type, categoryId: state.categoryId }, () => renderAdd(root));
+
+  $$('[data-k]', root).forEach(b => b.onclick = async () => {
+    const k = b.dataset.k;
+    if (k === 'ok') return submit();
+    if (k === '⌫') state.expr = state.expr.slice(0, -1);
+    else if (k === '+' || k === '-') {
+      if (!state.expr || /[+-]$/.test(state.expr)) return;
+      state.expr += k;
+    } else if (k === '.') {
+      const last = state.expr.split(/[+-]/).pop();
+      if (!last.includes('.')) state.expr += (last ? '.' : '0.');
+    } else {
+      if (state.expr.replace(/[^\d]/g, '').length > 12) return;
+      state.expr += k;
+    }
+    refresh();
+  });
+
+  async function submit() {
+    const amount = evalExpr(state.expr);
+    if (!(amount > 0)) return toast('請輸入金額');
+    await saveTx({
+      type: state.type, amount, categoryId: state.categoryId, date: state.date,
+      note: state.note.trim(), source: 'manual',
+    }, { newPhotos: state.photos });
+    toast(`已記錄 ${money(amount)}`);
+    state.expr = ''; state.note = ''; state.catTouched = false; state.photos = [];
+    renderAdd(root);
+  }
+
+  $('#btn-qr', root).onclick = () => startQrScan();
+  $('#btn-ai', root).onclick = () => startPhotoAi();
+}

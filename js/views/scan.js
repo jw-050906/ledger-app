@@ -1,0 +1,160 @@
+import { db } from '../db.js';
+import { getCategories } from '../categories.js';
+import { suggestCategory } from '../rules.js';
+import { $, esc, money, toast, openModal, closeModal } from '../util.js';
+import { parseInvoiceQr, isLeftQr, isRightQr, decodeQrBytes } from '../invoice-qr.js';
+import { recognizeReceipt } from '../ai-ocr.js';
+import { openTxEditor } from './tx-form.js';
+
+let stream = null;
+let rafId = 0;
+
+function stopCamera() {
+  cancelAnimationFrame(rafId);
+  stream?.getTracks().forEach(t => t.stop());
+  stream = null;
+}
+
+function readQr(source, w, h, canvas) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const scale = Math.min(1, 900 / Math.max(w, h));
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const r = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+  return r ? decodeQrBytes(r.binaryData, r.data) : null;
+}
+
+async function finishInvoice(left, right) {
+  stopCamera();
+  let inv;
+  try { inv = parseInvoiceQr(left, right); }
+  catch (e) { closeModal(); return toast(e.message); }
+
+  const dup = await db.txByInvoice(inv.invoiceNo);
+  if (dup) {
+    closeModal();
+    return toast(`發票 ${inv.invoiceNo} 已記過了（${dup.date} ${money(dup.amount)}）`, 'warn');
+  }
+  const categoryId = await suggestCategory({ items: inv.items }) || 'other';
+  closeModal();
+  openTxEditor({
+    type: 'expense', amount: inv.total, date: inv.date, categoryId,
+    items: inv.items, invoiceNo: inv.invoiceNo, source: 'qr',
+    note: inv.needsRight ? '（部分品項在右側 QR 未讀取）' : '',
+  }, { title: '確認電子發票', onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
+}
+
+export async function startQrScan() {
+  if (!window.jsQR) return toast('QR 掃描元件尚未載入，請確認網路後重試');
+  const box = openModal(`
+    <div class="row between" style="margin-bottom:10px">
+      <h2 style="margin:0;font-size:1.1rem">掃描電子發票</h2>
+      <button class="btn sm" id="sc-close">關閉</button>
+    </div>
+    <div class="scan-frame"><video class="scanner" id="sc-video" playsinline muted></video></div>
+    <p class="small muted" id="sc-msg">請將發票<strong>左側</strong> QR Code 對準框內</p>
+    <div class="row">
+      <label class="btn grow" style="text-align:center">🖼️ 從相簿選照片<input type="file" accept="image/*" id="sc-file" hidden></label>
+      <button class="btn grow" id="sc-ai">🤖 改用 AI 辨識</button>
+    </div>
+    <button class="btn block hidden" id="sc-skip" style="margin-top:8px">略過右側 QR，直接記帳</button>
+    <canvas id="sc-canvas" hidden></canvas>
+  `);
+  const video = $('#sc-video', box);
+  const canvas = $('#sc-canvas', box);
+  const msg = $('#sc-msg', box);
+  let left = null, right = null, waitTimer = null;
+
+  const close = () => { stopCamera(); clearTimeout(waitTimer); closeModal(); };
+  $('#sc-close', box).onclick = close;
+  $('#sc-ai', box).onclick = () => { close(); startPhotoAi(); };
+  $('#sc-skip', box).onclick = () => { clearTimeout(waitTimer); finishInvoice(left, right); };
+
+  const handle = text => {
+    if (!text) return false;
+    if (isLeftQr(text) && !left) {
+      left = text;
+      const inv = parseInvoiceQr(left);
+      if (!inv.needsRight || right) { finishInvoice(left, right); return true; }
+      msg.innerHTML = `已讀到 ${money(inv.total)}，請再對準<strong>右側</strong> QR Code 讀取其餘品項…`;
+      $('#sc-skip', box).classList.remove('hidden');
+      waitTimer = setTimeout(() => finishInvoice(left, right), 5000);
+    } else if (isRightQr(text) && !right) {
+      right = text;
+      if (left) { clearTimeout(waitTimer); finishInvoice(left, right); return true; }
+    }
+    return false;
+  };
+
+  $('#sc-file', box).onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const bmp = await createImageBitmap(f);
+    const text = readQr(bmp, bmp.width, bmp.height, canvas);
+    if (!text || !(isLeftQr(text) || isRightQr(text))) return toast('照片中找不到電子發票 QR Code，可改用 AI 辨識');
+    if (!handle(text) && left) finishInvoice(left, right);
+  };
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false,
+    });
+  } catch (e) {
+    msg.textContent = '無法開啟相機（需要 HTTPS 並允許相機權限）。可改從相簿選照片或用 AI 辨識。';
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  let last = 0;
+  const tick = ts => {
+    if (!stream) return;
+    if ($('#modal').hidden) return stopCamera(); // 點背景關閉視窗時一併關相機
+    if (ts - last > 120 && video.readyState >= 2) {
+      last = ts;
+      if (handle(readQr(video, video.videoWidth, video.videoHeight, canvas))) return;
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+  rafId = requestAnimationFrame(tick);
+}
+
+export function startPhotoAi() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.setAttribute('capture', 'environment');
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    openModal(`<h2 style="font-size:1.1rem">AI 辨識中…</h2><div class="spinner"></div>
+      <p class="small muted" style="text-align:center">正在讀取發票／收據內容</p>`);
+    try {
+      const cats = await getCategories('expense');
+      const r = await recognizeReceipt(file, cats);
+      if (r.invoice_no) {
+        const dup = await db.txByInvoice(r.invoice_no);
+        if (dup) { closeModal(); return toast(`發票 ${r.invoice_no} 已記過了`, 'warn'); }
+      }
+      // 你以前對這家店選過的分類優先，其次才用 AI 的建議
+      const learned = await suggestCategory({ store: r.store });
+      const catId = learned && learned !== 'other' ? learned
+        : cats.some(c => c.id === r.category) ? r.category : 'other';
+      closeModal();
+      openTxEditor({
+        type: 'expense', amount: r.total, date: /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : undefined,
+        store: r.store, categoryId: catId, items: r.items, invoiceNo: r.invoice_no || undefined, source: 'ai',
+      }, { title: '確認 AI 辨識結果', photos: [file], onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
+    } catch (e) {
+      closeModal();
+      const status = e?.status;
+      const msg = status === 401 ? 'API 金鑰無效，請到設定檢查'
+        : status === 429 ? 'AI 使用量過高，請稍後再試'
+        : status === 529 || status === 503 ? 'AI 服務忙碌中，請稍後再試'
+        : e?.message || '辨識失敗';
+      toast(msg.length > 120 ? msg.slice(0, 120) + '…' : msg, 'over');
+    }
+  };
+  input.click();
+}

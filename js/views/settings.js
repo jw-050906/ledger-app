@@ -1,0 +1,193 @@
+import { db } from '../db.js';
+import { getCategories, invalidateCategories, catMap } from '../categories.js';
+import { $, $$, esc, toast, ymd, openModal, closeModal } from '../util.js';
+import { AI_MODELS } from '../ai-ocr.js';
+import { manageSectionsHtml, bindManageSections } from './manage.js';
+import { blobToBase64, base64ToBlob } from '../photos.js';
+
+const BACKUP_STORES = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick'];
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+export async function renderSettings(root) {
+  const apiKey = await db.getSetting('apiKey', '');
+  const model = await db.getSetting('aiModel', AI_MODELS[0].id);
+  const cats = await getCategories();
+  const count = (await db.all('transactions')).length;
+  const photoN = (await db.all('photos')).length;
+
+  root.innerHTML = `
+    <div class="card">
+      <h2>🤖 AI 照片辨識</h2>
+      <p class="small muted">掃不到電子發票 QR Code 時（傳統發票、收據），可用 Claude 讀照片。需要你自己的
+        Claude API 金鑰（到 console.anthropic.com 申請），每張照片會產生少量 API 費用。金鑰只存在這支手機。</p>
+      <div class="field"><label>API 金鑰</label>
+        <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-..." value="${esc(apiKey)}"></div>
+      <div class="field"><label>模型</label>
+        <select id="s-model">${AI_MODELS.map(m => `<option value="${m.id}" ${m.id === model ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
+      <button class="btn primary block" id="s-save-key">儲存</button>
+    </div>
+
+    <div class="card">
+      <div class="row between"><h2>🏷️ 分類</h2><button class="btn sm" id="s-add-cat">＋ 新增</button></div>
+      ${['expense', 'income'].map(type => `
+        <p class="small muted" style="margin:6px 0">${type === 'expense' ? '支出' : '收入'}</p>
+        <div class="cat-grid">${cats.filter(c => c.type === type).map(c =>
+          `<button data-cat="${c.id}"><span class="ic">${c.icon}</span>${esc(c.name)}</button>`).join('')}</div>`).join('')}
+      <p class="small muted">點分類可改名稱或圖示。</p>
+    </div>
+
+    ${await manageSectionsHtml()}
+
+    <div class="card">
+      <h2>💾 資料備份</h2>
+      <p class="small muted">目前共 ${count} 筆紀錄、${photoN} 張照片，全部存在這支手機的瀏覽器中。建議定期備份；清除瀏覽器資料會一併刪除。</p>
+      <p class="small" style="margin:8px 0 6px"><strong>完整備份</strong>（含照片、預算、常用、固定收支；不含 API 金鑰）</p>
+      <div class="row">
+        <button class="btn grow" id="s-backup">下載完整備份</button>
+        <label class="btn grow" style="text-align:center">從備份還原<input type="file" accept=".json,application/json" id="s-restore" hidden></label>
+      </div>
+      <p class="small" style="margin:12px 0 6px"><strong>CSV</strong>（只有紀錄文字，可用 Excel 開）</p>
+      <div class="row">
+        <button class="btn grow" id="s-export">匯出 CSV</button>
+        <label class="btn grow" style="text-align:center">匯入 CSV<input type="file" accept=".csv,text/csv" id="s-import" hidden></label>
+      </div>
+      <button class="btn danger block" style="margin-top:10px" id="s-wipe">清除全部紀錄</button>
+    </div>
+    <p class="small muted" style="text-align:center">在 iPhone Safari 點「分享 → 加入主畫面」，就能像 App 一樣使用。</p>
+  `;
+
+  bindManageSections(root, () => renderSettings(root));
+
+  $('#s-backup', root).onclick = async () => {
+    toast('準備備份中…');
+    const data = { app: 'ledger', version: 2, exportedAt: new Date().toISOString() };
+    for (const s of BACKUP_STORES) data[s] = await db.all(s);
+    data.photos = [];
+    for (const p of await db.all('photos')) data.photos.push({ ...p, blob: undefined, type: p.blob.type, data: await blobToBase64(p.blob) });
+    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `記帳完整備份-${ymd()}.json`);
+  };
+
+  $('#s-restore', root).onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    let data;
+    try { data = JSON.parse(await f.text()); } catch { return toast('檔案格式不正確'); }
+    if (data.app !== 'ledger') return toast('這不是記帳本的備份檔');
+    if (!confirm(`用這個備份（${(data.transactions || []).length} 筆紀錄、${(data.photos || []).length} 張照片）取代目前所有資料？目前的資料會被覆蓋。`)) return;
+    for (const s of [...BACKUP_STORES, 'photos']) await db.clear(s);
+    for (const s of BACKUP_STORES) for (const rec of data[s] || []) await db.put(s, rec);
+    for (const p of data.photos || []) {
+      const { data: b64, type, ...rest } = p;
+      await db.put('photos', { ...rest, blob: base64ToBlob(b64, type) });
+    }
+    invalidateCategories();
+    toast('已還原備份');
+    window.dispatchEvent(new Event('ledger:changed'));
+    renderSettings(root);
+  };
+
+  $('#s-save-key', root).onclick = async () => {
+    await db.setSetting('apiKey', $('#s-key', root).value.trim());
+    await db.setSetting('aiModel', $('#s-model', root).value);
+    toast('已儲存');
+  };
+
+  const editCat = c => {
+    const box = openModal(`
+      <h2 style="font-size:1.1rem">${c ? '編輯分類' : '新增分類'}</h2>
+      ${c ? '' : `<div class="seg" style="margin-bottom:10px"><button data-ty="expense" class="on">支出</button><button data-ty="income">收入</button></div>`}
+      <div class="row">
+        <div class="field" style="width:80px"><label>圖示</label><input id="c-icon" value="${esc(c?.icon || '🏷️')}" maxlength="4"></div>
+        <div class="field grow"><label>名稱</label><input id="c-name" value="${esc(c?.name || '')}" maxlength="8"></div>
+      </div>
+      <div class="row"><button class="btn grow" id="c-cancel">取消</button><button class="btn primary grow" id="c-save">儲存</button></div>
+    `);
+    let type = c?.type || 'expense';
+    $$('[data-ty]', box).forEach(b => b.onclick = () => { type = b.dataset.ty; $$('[data-ty]', box).forEach(x => x.classList.toggle('on', x === b)); });
+    $('#c-cancel', box).onclick = closeModal;
+    $('#c-save', box).onclick = async () => {
+      const name = $('#c-name', box).value.trim();
+      if (!name) return toast('請輸入名稱');
+      const rec = c ? { ...c } : { id: 'c' + Date.now().toString(36), type, order: 50 };
+      rec.name = name; rec.icon = $('#c-icon', box).value.trim() || '🏷️';
+      await db.put('categories', rec);
+      invalidateCategories(); closeModal(); renderSettings(root);
+    };
+  };
+  $('#s-add-cat', root).onclick = () => editCat(null);
+  $$('[data-cat]', root).forEach(b => b.onclick = () => editCat(cats.find(c => c.id === b.dataset.cat)));
+
+  $('#s-export', root).onclick = async () => {
+    const cm = await catMap();
+    const txs = (await db.all('transactions')).sort((a, b) => a.date.localeCompare(b.date));
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [['日期', '類型', '分類', '金額', '店家', '備註', '發票號碼', '品項', '來源']];
+    for (const t of txs) rows.push([t.date, t.type === 'expense' ? '支出' : '收入', cm[t.categoryId]?.name || t.categoryId,
+      t.amount, t.store, t.note, t.invoiceNo, (t.items || []).map(i => `${i.name}x${i.qty}@${i.price}`).join('; '), t.source]);
+    const csv = '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `記帳備份-${ymd()}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+
+  $('#s-import', root).onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const rows = parseCsv((await f.text()).replace(/^﻿/, ''));
+    const cm = await catMap();
+    const byName = Object.fromEntries(Object.values(cm).map(c => [c.name + '|' + c.type, c.id]));
+    let n = 0, skipped = 0;
+    for (const r of rows.slice(1)) {
+      const [date, typeL, catName, amount, store, note, invoiceNo, itemsStr, source] = r;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !(Number(amount) > 0)) continue;
+      if (invoiceNo && await db.txByInvoice(invoiceNo)) { skipped++; continue; }
+      const type = typeL === '收入' ? 'income' : 'expense';
+      const items = (itemsStr || '').split('; ').filter(Boolean).map(s => {
+        const m = s.match(/^(.*)x([\d.]+)@([\d.-]+)$/);
+        return m ? { name: m[1], qty: Number(m[2]), price: Number(m[3]) } : null;
+      }).filter(Boolean);
+      await db.addTx({ date, type, amount: Number(amount), categoryId: byName[catName + '|' + type] || (type === 'income' ? 'income-other' : 'other'),
+        store: store || '', note: note || '', invoiceNo: invoiceNo || undefined, items, source: source || 'manual' });
+      n++;
+    }
+    toast(`已匯入 ${n} 筆${skipped ? `，略過重複發票 ${skipped} 筆` : ''}`);
+    window.dispatchEvent(new Event('ledger:changed'));
+    renderSettings(root);
+  };
+
+  $('#s-wipe', root).onclick = async () => {
+    if (!confirm(`確定刪除全部 ${count} 筆紀錄？此動作無法復原，建議先匯出備份。`)) return;
+    await db.clear('transactions');
+    await db.clear('photos');
+    toast('已清除');
+    window.dispatchEvent(new Event('ledger:changed'));
+    renderSettings(root);
+  };
+}
+
+function parseCsv(text) {
+  const rows = []; let row = []; let cur = ''; let inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else inQ = false; }
+      else cur += ch;
+    } else if (ch === '"') inQ = true;
+    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cur); rows.push(row); row = []; cur = '';
+    } else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}

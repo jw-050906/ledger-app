@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><title>發票 QR 解析測試</title>
+<style>body{font-family:sans-serif;padding:16px}.ok{color:green}.bad{color:red}</style></head>
+<body><h1>電子發票 QR 解析測試</h1><ul id="out"></ul>
+<script type="module">
+import { parseInvoiceQr, isLeftQr, isRightQr, decodeQrBytes } from './js/invoice-qr.js';
+const out = document.getElementById('out');
+const check = (name, cond, detail = '') => {
+  out.insertAdjacentHTML('beforeend', `<li class="${cond ? 'ok' : 'bad'}">${cond ? '✔' : '✘'} ${name} ${detail}</li>`);
+};
+// 總計 0x9A = 154，銷售額 0x90 = 144；民國 113/05/23
+const left = 'AB11223344' + '1130523' + '9999' + '00000090' + '0000009A' + '00000000' + '12345678' +
+  'ydXZt4LAN1UHN/j1juVcRA==' + ':**********:2:3:1:乾電池:1:105:口罩:1:24';
+const right = '**牛奶:1:25';
+const inv = parseInvoiceQr(left, right);
+check('辨識左 QR', isLeftQr(left));
+check('辨識右 QR', isRightQr(right));
+check('發票號碼', inv.invoiceNo === 'AB11223344', inv.invoiceNo);
+check('民國轉西元日期', inv.date === '2024-05-23', inv.date);
+check('總金額', inv.total === 154, inv.total);
+check('銷售額', inv.salesAmount === 144, inv.salesAmount);
+check('賣方統編', inv.sellerId === '12345678', inv.sellerId);
+check('買方統編空白', inv.buyerId === '', JSON.stringify(inv.buyerId));
+check('合併左右品項', inv.items.length === 3 && inv.items[2].name === '牛奶', JSON.stringify(inv.items));
+check('只有左 QR 時提示需右 QR', parseInvoiceQr(left).needsRight === true);
+// Base64 品名
+const b64 = btoa(String.fromCharCode(...new TextEncoder().encode('咖啡')));
+const left2 = left.slice(0, 77) + `:**********:1:1:2:${b64}:2:50`;
+const inv2 = parseInvoiceQr(left2);
+check('Base64 品名解碼', inv2.items[0]?.name === '咖啡' && !inv2.needsRight, JSON.stringify(inv2.items));
+// Big5 位元組
+const big5Bytes = [0xA7, 0x41, 0xA6, 0x6E]; // 「你好」
+check('Big5 位元組解碼', decodeQrBytes(big5Bytes) === '你好', decodeQrBytes(big5Bytes));
+check('UTF-8 位元組解碼', decodeQrBytes([...new TextEncoder().encode('牛奶')]) === '牛奶');
+let threw = false; try { parseInvoiceQr('hello'); } catch { threw = true; }
+check('非發票 QR 會報錯', threw);
+// 固定收支日期計算
+const { nextDate } = await import('./js/recurring.js');
+const m31 = { freq: 'monthly', startDate: '2026-01-31' };
+check('每月：第一次', nextDate(m31, null) === '2026-01-31', nextDate(m31, null));
+check('每月 31 號遇 2 月用月底', nextDate(m31, '2026-01-31') === '2026-02-28', nextDate(m31, '2026-01-31'));
+check('每月：2 月後回到 31 號', nextDate(m31, '2026-02-28') === '2026-03-31', nextDate(m31, '2026-02-28'));
+check('每月：跨年', nextDate({ freq: 'monthly', startDate: '2026-12-05' }, '2026-12-05') === '2027-01-05');
+check('每週', nextDate({ freq: 'weekly', startDate: '2026-12-01' }, '2026-12-01') === '2026-12-08');
+check('每年 2/29 遇平年用 2/28', nextDate({ freq: 'yearly', startDate: '2028-02-29' }, '2028-02-29') === '2029-02-28');
+document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
+</script></body></html>
