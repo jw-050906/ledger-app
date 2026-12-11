@@ -1,7 +1,7 @@
 import { db } from '../db.js';
 import { getCategories } from '../categories.js';
 import { suggestCategory } from '../rules.js';
-import { $, esc, money, toast, openModal, closeModal } from '../util.js';
+import { $, esc, money, ymd, isValidYmd, toast, openModal, closeModal } from '../util.js';
 import { parseInvoiceQr, isLeftQr, isRightQr, decodeQrBytes } from '../invoice-qr.js';
 import { recognizeReceipt } from '../ai-ocr.js';
 import { openTxEditor } from './tx-form.js';
@@ -43,7 +43,7 @@ async function finishInvoice(left, right) {
     type: 'expense', amount: inv.total, date: inv.date, categoryId,
     items: inv.items, invoiceNo: inv.invoiceNo, source: 'qr',
     note: inv.needsRight ? '（部分品項在右側 QR 未讀取）' : '',
-  }, { title: '確認電子發票', onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
+  }, { title: '確認電子發票', rawDate: inv.date, onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
 }
 
 export async function startQrScan() {
@@ -65,36 +65,51 @@ export async function startQrScan() {
   const video = $('#sc-video', box);
   const canvas = $('#sc-canvas', box);
   const msg = $('#sc-msg', box);
-  let left = null, right = null, waitTimer = null;
+  let left = null, right = null, waitTimer = null, finished = false;
 
-  const close = () => { stopCamera(); clearTimeout(waitTimer); closeModal(); };
+  // 掃描視窗還開著才繼續（點背景關掉後，等右側 QR 的計時器不能再把確認視窗叫出來）
+  const scanOpen = () => !finished && !$('#modal').hidden && box.contains(video);
+  // 同一張發票只會開一次確認視窗
+  const finish = () => {
+    clearTimeout(waitTimer);
+    if (!scanOpen()) return;
+    finished = true;
+    finishInvoice(left, right);
+  };
+  const close = () => { finished = true; stopCamera(); clearTimeout(waitTimer); closeModal(); };
   $('#sc-close', box).onclick = close;
   $('#sc-ai', box).onclick = () => { close(); startPhotoAi(); };
-  $('#sc-skip', box).onclick = () => { clearTimeout(waitTimer); finishInvoice(left, right); };
+  $('#sc-skip', box).onclick = finish;
 
   const handle = text => {
     if (!text) return false;
     if (isLeftQr(text) && !left) {
       left = text;
       const inv = parseInvoiceQr(left);
-      if (!inv.needsRight || right) { finishInvoice(left, right); return true; }
+      if (!inv.needsRight || right) { finish(); return true; }
       msg.innerHTML = `已讀到 ${money(inv.total)}，請再對準<strong>右側</strong> QR Code 讀取其餘品項…`;
       $('#sc-skip', box).classList.remove('hidden');
-      waitTimer = setTimeout(() => finishInvoice(left, right), 5000);
+      waitTimer = setTimeout(finish, 5000);
     } else if (isRightQr(text) && !right) {
       right = text;
-      if (left) { clearTimeout(waitTimer); finishInvoice(left, right); return true; }
+      if (left) { finish(); return true; }
     }
     return false;
   };
 
   $('#sc-file', box).onchange = async e => {
     const f = e.target.files[0];
+    e.target.value = '';
     if (!f) return;
-    const bmp = await createImageBitmap(f);
-    const text = readQr(bmp, bmp.width, bmp.height, canvas);
+    let text = null;
+    try {
+      const bmp = await createImageBitmap(f);
+      text = readQr(bmp, bmp.width, bmp.height, canvas);
+      bmp.close?.();
+    } catch { return toast('無法讀取這張照片，可改用 AI 辨識'); }
     if (!text || !(isLeftQr(text) || isRightQr(text))) return toast('照片中找不到電子發票 QR Code，可改用 AI 辨識');
-    if (!handle(text) && left) finishInvoice(left, right);
+    // 相簿照片只有左側 QR 時直接記帳（不再等右側），finish 保證只開一次確認視窗
+    if (!handle(text) && left) finish();
   };
 
   try {
@@ -150,10 +165,12 @@ export function startPhotoAi() {
       const catId = learned && learned !== 'other' ? learned
         : cats.some(c => c.id === r.category) ? r.category : 'other';
       closeModal();
+      // 沒讀到日期就用今天；讀到但無效（例如 2026-02-31）時留空，讓表單提示使用者自己選，不會默默記成今天
+      const rawDate = String(r.date || '').trim();
       openTxEditor({
-        type: 'expense', amount: r.total, date: /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : undefined,
+        type: 'expense', amount: r.total, date: !rawDate ? ymd() : isValidYmd(rawDate) ? rawDate : '',
         store: r.store, categoryId: catId, items: r.items, invoiceNo: r.invoice_no || undefined, source: 'ai',
-      }, { title: '確認 AI 辨識結果', photos: [file], onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
+      }, { title: '確認 AI 辨識結果', photos: [file], rawDate, onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
     } catch (e) {
       closeModal();
       const status = e?.status;

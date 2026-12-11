@@ -1,5 +1,6 @@
 // 照片附件：壓縮後存在手機本機（IndexedDB），不上傳
 import { db } from './db.js';
+import { toast } from './util.js';
 
 // 壓縮成長邊 1280px 的 JPEG，一張約 150–300KB
 export async function compressPhoto(file, maxSide = 1280, quality = 0.8) {
@@ -9,11 +10,22 @@ export async function compressPhoto(file, maxSide = 1280, quality = 0.8) {
   canvas.width = Math.round(bmp.width * scale);
   canvas.height = Math.round(bmp.height * scale);
   canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  return new Promise(res => canvas.toBlob(res, 'image/jpeg', quality));
+  bmp.close?.();
+  // 記憶體不足時（例如 iOS 處理超大圖）toBlob 會給 null，不能當成照片存下去
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', quality));
+  if (!blob) throw new Error('照片太大，無法處理');
+  return blob;
 }
 
-export async function addPhotos(txId, blobs) {
-  for (const blob of blobs) await db.put('photos', { txId, blob, createdAt: Date.now() });
+// 一次壓縮多張；處理不了的照片略過並提示，其他照片照常附上
+export async function compressPhotos(files) {
+  const blobs = [];
+  let failed = 0;
+  for (const f of files) {
+    try { blobs.push(await compressPhoto(f)); } catch { failed++; }
+  }
+  if (failed) toast(`有 ${failed} 張照片無法讀取，已略過`, 'warn');
+  return blobs;
 }
 
 export async function photoCount(txId) {

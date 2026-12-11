@@ -1,6 +1,6 @@
 import { db, txRecord } from '../db.js';
 import { getCategories, invalidateCategories, catMap } from '../categories.js';
-import { $, $$, esc, toast, ymd, parseYmd, openModal, closeModal } from '../util.js';
+import { $, $$, esc, toast, ymd, isValidYmd, openModal, closeModal } from '../util.js';
 import { AI_MODELS } from '../ai-ocr.js';
 import { FREQS } from '../recurring.js';
 import { manageSectionsHtml, bindManageSections } from './manage.js';
@@ -21,8 +21,6 @@ const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
 const isStr = v => typeof v === 'string';
 const isId = v => v === undefined || (Number.isInteger(v) && v > 0);
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
-// 日期格式正確而且是真的存在的日子（排除 2026-02-31、2026-13-01 等）
-const isValidYmd = s => YMD.test(s || '') && ymd(parseYmd(s)) === s;
 const isType = v => v === 'expense' || v === 'income';
 const isItem = i => isObj(i) && Number.isFinite(i.qty ?? 0) && Number.isFinite(i.price ?? 0);
 const RECORD_CHECKS = {
@@ -106,7 +104,8 @@ export async function renderSettings(root) {
     const data = { app: 'ledger', version: 2, exportedAt: new Date().toISOString() };
     for (const s of BACKUP_STORES) data[s] = await db.all(s);
     data.photos = [];
-    for (const p of await db.all('photos')) data.photos.push({ ...p, blob: undefined, type: p.blob.type, data: await blobToBase64(p.blob) });
+    // 沒有影像資料的壞照片略過，不讓一張壞照片害整份備份失敗
+    for (const p of (await db.all('photos')).filter(p => p.blob)) data.photos.push({ ...p, blob: undefined, type: p.blob.type, data: await blobToBase64(p.blob) });
     download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `記帳完整備份-${ymd()}.json`);
   };
 

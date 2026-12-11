@@ -1,26 +1,35 @@
 // 共用的交易編輯／確認表單（彈出視窗）：編輯明細、確認 QR 或 AI 辨識結果都用這個
 import { db } from '../db.js';
 import { getCategories } from '../categories.js';
-import { $, $$, esc, money, ymd, toast, openModal, closeModal } from '../util.js';
+import { $, $$, esc, money, ymd, isValidYmd, toast, openModal, closeModal } from '../util.js';
 import { monthUsage, checkBudgetAlert } from '../budget-calc.js';
-import { compressPhoto, addPhotos, viewPhoto } from '../photos.js';
+import { compressPhotos, viewPhoto } from '../photos.js';
 import { learn, suggestCategory } from '../rules.js';
 import { openQuickEditor, openRecurringEditor } from './manage.js';
 
 // opts.photos：要預先附上的照片（File/Blob），例如 AI 辨識用的那張
-export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] } = {}) {
+// opts.rawDate：辨識到但不是有效日期的原始文字，用來提示使用者自己選日期
+export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [], rawDate = '' } = {}) {
   const t = { type: 'expense', amount: 0, categoryId: '', date: ymd(), note: '', store: '', items: [], ...tx };
+  if (t.date == null) t.date = ymd();
   const isEdit = !!t.id;
-  const existing = isEdit ? await db.photosOf(t.id) : [];
+  // 壞掉的照片（沒有影像資料）不顯示，避免整個編輯器打不開
+  const existing = isEdit ? (await db.photosOf(t.id)).filter(p => p.blob) : [];
   const removed = new Set();
-  const pending = [];
-  for (const p of photos) pending.push(await compressPhoto(p));
+  const pending = await compressPhotos(photos);
   const urls = [];
   let catTouched = isEdit || !!t.categoryId;
+  // 只有辨識到的原始日期真的無效時才提它；使用者自己清空日期就只說「請選擇日期」
+  const badRaw = rawDate && !isValidYmd(rawDate) ? rawDate : '';
+  const dateMsgText = () => !t.date ? `${badRaw ? `辨識到的日期「${badRaw}」無效，` : ''}請選擇日期`
+    : t.date > ymd() ? '這個日期在未來，請確認是否正確' : '';
 
   const render = async () => {
     urls.forEach(u => URL.revokeObjectURL(u)); urls.length = 0;
     const cats = await getCategories(t.type);
+    // 日期無效（例如 2026-02-31）時不偷偷換成今天，留空並請使用者自己選
+    if (t.date && !isValidYmd(t.date)) t.date = '';
+    const dateMsg = dateMsgText();
     if (!cats.some(c => c.id === t.categoryId)) t.categoryId = cats[0].id;
     const thumbs = [
       ...existing.filter(p => !removed.has(p.id)).map(p => ({ key: 'e' + p.id, blob: p.blob })),
@@ -43,7 +52,8 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] 
           <button data-cat="${esc(c.id)}" class="${c.id === t.categoryId ? 'on' : ''}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}
         </div></div>
       <div class="row">
-        <div class="field grow"><label>日期</label><input id="f-date" type="date" value="${esc(t.date)}"></div>
+        <div class="field grow"><label>日期</label><input id="f-date" type="date" value="${esc(t.date)}">
+          <p class="small txt-warn" id="f-date-msg" style="margin:4px 0 0" ${dateMsg ? '' : 'hidden'}>${dateMsg ? `⚠️ ${esc(dateMsg)}` : ''}</p></div>
         <div class="field grow"><label>店家</label><input id="f-store" value="${esc(t.store)}" placeholder="選填"></div>
       </div>
       <div class="field"><label>備註</label><input id="f-note" value="${esc(t.note)}" placeholder="選填"></div>
@@ -66,7 +76,7 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] 
 
     const sync = () => {
       t.amount = Number($('#f-amount', box).value) || 0;
-      t.date = $('#f-date', box).value || ymd();
+      t.date = $('#f-date', box).value;
       t.store = $('#f-store', box).value.trim();
       t.note = $('#f-note', box).value.trim();
     };
@@ -98,26 +108,41 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] 
     });
     $('#f-photo', box).onchange = async e => {
       sync();
-      for (const f of e.target.files) pending.push(await compressPhoto(f));
+      pending.push(...await compressPhotos([...e.target.files]));
       render();
+    };
+    // 只更新提示文字，不重繪整個表單（重繪會搶走正在輸入日期的焦點）
+    $('#f-date', box).onchange = () => {
+      sync();
+      const m = dateMsgText(), el = $('#f-date-msg', box);
+      el.hidden = !m;
+      el.textContent = m ? `⚠️ ${m}` : '';
     };
     const done = () => { urls.forEach(u => URL.revokeObjectURL(u)); closeModal(); };
     $('[data-act=close]', box).onclick = done;
     $('[data-act=save]', box).onclick = async e => {
       sync();
       if (!(t.amount > 0)) return toast('請輸入金額');
+      if (!isValidYmd(t.date)) return toast('請選擇日期');
       e.target.disabled = true;
-      const res = await saveTx(t, { newPhotos: pending, removedPhotoIds: [...removed] });
+      let res;
+      try { res = await saveTx(t, { newPhotos: pending, removedPhotoIds: [...removed] }); }
+      catch (err) { e.target.disabled = false; return toast(saveErrorMsg(err), 'over'); }
       done();
       toastSaved(isEdit ? '已更新' : `已記錄 ${money(t.amount)}`, res);
       onSaved?.();
     };
     $('[data-act=quick]', box).onclick = () => { sync(); openQuickEditor({ ...t, label: t.note || t.store }); };
-    $('[data-act=recur]', box).onclick = () => { sync(); openRecurringEditor({ ...t, startDate: t.date }); };
+    $('[data-act=recur]', box).onclick = () => {
+      sync();
+      if (!isValidYmd(t.date)) return toast('請先選擇日期');
+      openRecurringEditor({ ...t, startDate: t.date });
+    };
     const del = $('[data-act=delete]', box);
     if (del) del.onclick = async () => {
       if (!confirm('確定刪除這筆紀錄（含照片）？')) return;
-      await db.deleteTx(t.id);
+      try { await db.deleteTx(t.id); }
+      catch (err) { return toast(`刪除失敗，紀錄沒有變動（${err?.message || err}）`, 'over'); }
       done();
       toast('已刪除');
       window.dispatchEvent(new Event('ledger:changed'));
@@ -130,18 +155,23 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] 
 export async function saveTx(t, { newPhotos = [], removedPhotoIds = [], silentBudget = false } = {}) {
   const before = silentBudget ? null : await monthUsage();
   const rec = { ...t, amount: Math.round(t.amount * 100) / 100 };
-  const id = rec.id ? (await db.put('transactions', rec), rec.id) : await db.addTx(rec);
-  if (newPhotos.length || removedPhotoIds.length) {
-    for (const pid of removedPhotoIds) await db.del('photos', pid);
-    await addPhotos(id, newPhotos);
-    const saved = await db.get('transactions', id);
-    saved.photoCount = (await db.photosOf(id)).length;
-    await db.put('transactions', saved);
-  }
-  if (rec.source !== 'recurring') await learn(rec);
-  const alert = before ? await checkBudgetAlert(rec, before) : null;
+  const id = await db.saveTxWithPhotos(rec, { newPhotos: newPhotos.filter(Boolean), removedPhotoIds });
+  // 到這裡紀錄已經存好了。之後的學習分類、預算提醒只是附帶功能，
+  // 失敗也不能讓畫面說「沒存進去」，否則使用者再按一次就會重複記帳
+  let alert = null;
+  try {
+    if (rec.source !== 'recurring') await learn(rec);
+    if (before) alert = await checkBudgetAlert(rec, before);
+  } catch (err) { console.warn('存檔後的附帶步驟失敗', err); }
   window.dispatchEvent(new Event('ledger:changed'));
   return { id, alert };
+}
+
+// 儲存失敗時給使用者看的說明（整筆已取消，不會存一半）
+export function saveErrorMsg(err) {
+  const full = err?.name === 'QuotaExceededError';
+  return full ? '手機儲存空間不足，這筆沒有存進去。可以刪掉一些照片後再試。'
+    : `儲存失敗，這筆沒有存進去（${err?.message || err}）`;
 }
 
 // 「已記錄」與預算提醒合併成一則顯示，提醒才不會被後面的訊息蓋掉

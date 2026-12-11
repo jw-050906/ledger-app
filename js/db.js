@@ -6,6 +6,7 @@ let dbPromise;
 function open() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
+    if (!window.indexedDB) throw new Error('這個瀏覽器不支援本機資料庫');
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = e => {
       const db = req.result;
@@ -38,6 +39,8 @@ function open() {
     };
     req.onerror = () => reject(req.error);
   });
+  // 開啟失敗時不要把失敗結果記住，下次呼叫（例如按「重試」）會重新開啟
+  dbPromise.catch(() => { dbPromise = undefined; });
   return dbPromise;
 }
 
@@ -98,9 +101,41 @@ export const db = {
     const s = await store('photos');
     return wrap(s.index('txId').getAll(txId));
   },
+  // 交易與它的照片一起刪，要嘛全部刪掉、要嘛都不動
   async deleteTx(id) {
-    for (const p of await this.photosOf(id)) await this.del('photos', p.id);
-    return this.del('transactions', id);
+    await this.transact(['transactions', 'photos'], t => {
+      t.objectStore('photos').index('txId').getAllKeys(id).onsuccess = e => {
+        for (const k of e.target.result) t.objectStore('photos').delete(k);
+      };
+      t.objectStore('transactions').delete(id);
+    });
+  },
+
+  // 存一筆交易＋增刪照片＋更新照片數，全部在同一個 transaction 完成；
+  // 任何一步失敗（例如空間不足）就整筆取消，不會留下存了一半的紀錄。
+  // 照片要先壓縮好再傳進來（transaction 進行中不能 await）。
+  async saveTxWithPhotos(rec, { newPhotos = [], removedPhotoIds = [] } = {}) {
+    // 編輯既有紀錄時一律重算照片數（順便清掉沒有影像資料的壞照片）；新紀錄沒附照片就不用
+    const touchPhotos = !!rec.id || newPhotos.length > 0 || removedPhotoIds.length > 0;
+    const result = await this.transact(['transactions', 'photos'], (t, out) => {
+      const txs = t.objectStore('transactions');
+      const photos = t.objectStore('photos');
+      const row = rec.id ? { ...rec } : txRecord(rec);
+      txs.put(row).onsuccess = e => {
+        const id = out.id = e.target.result;
+        if (!touchPhotos) return;
+        for (const pid of removedPhotoIds) photos.delete(pid);
+        for (const blob of newPhotos) photos.add({ txId: id, blob, createdAt: Date.now() });
+        photos.index('txId').getAll(id).onsuccess = ev => {
+          const list = ev.target.result;
+          for (const p of list) if (!p.blob) photos.delete(p.id);
+          row.id = id;
+          row.photoCount = list.filter(p => p.blob).length;
+          txs.put(row);
+        };
+      };
+    });
+    return result.id;
   },
 
   async getSetting(key, fallback = null) {

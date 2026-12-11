@@ -1,18 +1,30 @@
 import { db } from '../db.js';
 import { catMap } from '../categories.js';
-import { $, esc, money, monthRange, dayLabel } from '../util.js';
+import { $, esc, money, monthRange, parseYmd, dayLabel } from '../util.js';
 import { openTxEditor } from './tx-form.js';
 
-const state = { month: new Date(), q: '', categoryId: '' };
+// range：從統計頁點進來時的日期區間（例如「今年」），null 表示一般的單月檢視
+const state = { month: new Date(), range: null, q: '', categoryId: '' };
 
-// 從統計頁下鑽用
-export function setListFilter({ month, categoryId }) {
-  if (month) state.month = month;
+// 從統計頁下鑽用：顯示跟統計頁相同的日期區間，金額才對得起來
+export function setListFilter({ from, to, categoryId }) {
+  state.month = parseYmd(from);
+  const m = monthRange(state.month);
+  state.range = m.from === from && m.to === to ? null : { from, to }; // 剛好整個月就用單月檢視
   state.categoryId = categoryId || '';
 }
 
+// 從底部分頁點「明細」時回到一般的單月檢視（統計頁帶來的區間與分類篩選不保留）
+export function resetListFilter() {
+  if (state.range) state.month = parseYmd(state.range.to);
+  state.range = null;
+  state.categoryId = '';
+}
+
+const shortDate = s => `${Number(s.slice(0, 4))}/${Number(s.slice(5, 7))}/${Number(s.slice(8))}`;
+
 export async function renderList(root) {
-  const { from, to } = monthRange(state.month);
+  const { from, to } = state.range || monthRange(state.month);
   const cats = await catMap();
   let txs = await db.txBetween(from, to);
   const q = state.q.trim().toLowerCase();
@@ -28,11 +40,14 @@ export async function renderList(root) {
   const m = state.month;
 
   root.innerHTML = `
-    <div class="row between" style="margin-bottom:10px">
+    ${state.range ? `<div class="row between" style="margin-bottom:10px">
+      <strong>${shortDate(from)} ～ ${shortDate(to)}</strong>
+      <button class="btn sm" id="month-view">改看單月</button>
+    </div>` : `<div class="row between" style="margin-bottom:10px">
       <button class="btn sm" id="prev">‹</button>
       <strong>${m.getFullYear()} 年 ${m.getMonth() + 1} 月</strong>
       <button class="btn sm" id="next">›</button>
-    </div>
+    </div>`}
     <input class="inp" id="q" placeholder="🔍 搜尋備註、店家、品項" value="${esc(state.q)}">
     ${state.categoryId ? `<p class="small">篩選：${esc(cats[state.categoryId]?.icon)} ${esc(cats[state.categoryId]?.name)}
       <button class="btn sm" id="clear-cat">清除</button></p>` : ''}
@@ -55,11 +70,12 @@ export async function renderList(root) {
             <div class="amt ${t.type}">${t.type === 'expense' ? '-' : '+'}${money(t.amount).slice(1)}</div>
           </div>`;
         }).join('')}</div></div>`;
-    }).join('') : '<div class="empty">這個月還沒有紀錄</div>'}
+    }).join('') : `<div class="empty">${state.range ? '這段期間沒有紀錄' : '這個月還沒有紀錄'}</div>`}
   `;
 
-  $('#prev', root).onclick = () => { state.month = new Date(m.getFullYear(), m.getMonth() - 1, 1); renderList(root); };
-  $('#next', root).onclick = () => { state.month = new Date(m.getFullYear(), m.getMonth() + 1, 1); renderList(root); };
+  const go = n => () => { state.month = new Date(m.getFullYear(), m.getMonth() + n, 1); renderList(root); };
+  if (state.range) $('#month-view', root).onclick = () => { state.month = parseYmd(to); state.range = null; renderList(root); };
+  else { $('#prev', root).onclick = go(-1); $('#next', root).onclick = go(1); }
   const qEl = $('#q', root);
   let timer;
   qEl.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { state.q = qEl.value; renderList(root).then(() => {

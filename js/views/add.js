@@ -1,10 +1,10 @@
 import { getCategories } from '../categories.js';
 import { $, $$, esc, money, ymd, toast } from '../util.js';
-import { saveTx, toastSaved } from './tx-form.js';
+import { saveTx, toastSaved, saveErrorMsg } from './tx-form.js';
 import { startQrScan, startPhotoAi } from './scan.js';
 import { db } from '../db.js';
 import { suggestCategory } from '../rules.js';
-import { compressPhoto } from '../photos.js';
+import { compressPhotos } from '../photos.js';
 import { openQuickEditor } from './manage.js';
 
 const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), dateTouched: false, note: '', catTouched: false, photos: [] };
@@ -138,8 +138,9 @@ export async function renderAdd(root) {
     }
   };
   $('#photo', root).onchange = async e => {
-    for (const f of e.target.files) state.photos.push(await compressPhoto(f));
-    toast(`已附 ${state.photos.length} 張照片，記帳時一起存`);
+    const blobs = await compressPhotos([...e.target.files]);
+    state.photos.push(...blobs);
+    if (blobs.length) toast(`已附 ${state.photos.length} 張照片，記帳時一起存`);
     renderAdd(root);
   };
   $$('[data-quick]', root).forEach(b => b.onclick = () => once(async () => {
@@ -171,7 +172,8 @@ export async function renderAdd(root) {
   async function once(fn) {
     if (saving) return;
     saving = true;
-    try { await fn(); } finally { saving = false; }
+    // 存檔失敗時整筆取消，畫面上的金額、備註、照片都保留，可以直接再按一次
+    try { await fn(); } catch (err) { toast(saveErrorMsg(err), 'over'); } finally { saving = false; }
   }
 
   async function submit() {

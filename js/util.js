@@ -13,6 +13,8 @@ export function money(n) {
 const pad = n => String(n).padStart(2, '0');
 export function ymd(d = new Date()) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 export function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+// 格式正確而且是真的存在的日子（排除 2026-02-31、2026-13-01 等）
+export function isValidYmd(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s || '') && ymd(parseYmd(s)) === s; }
 export function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 
 export function monthRange(d = new Date()) {

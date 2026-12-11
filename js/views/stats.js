@@ -86,7 +86,7 @@ export async function renderStats(root) {
   $('#from', root).onchange = onRange;
   $('#to', root).onchange = onRange;
   $$('[data-cat]', root).forEach(el => el.onclick = () => {
-    setListFilter({ month: parseYmd(state.from), categoryId: el.dataset.cat });
+    setListFilter({ from: state.from, to: state.to, categoryId: el.dataset.cat });
     location.hash = '#/list';
   });
 
