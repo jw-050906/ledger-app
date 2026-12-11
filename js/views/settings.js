@@ -60,12 +60,14 @@ export async function renderSettings(root) {
     <div class="card">
       <h2>🤖 AI 照片辨識</h2>
       <p class="small muted">掃不到電子發票 QR Code 時（傳統發票、收據），可用 Claude 讀照片。需要你自己的
-        Claude API 金鑰（到 console.anthropic.com 申請），每張照片會產生少量 API 費用。金鑰只存在這支手機。</p>
-      <div class="field"><label>API 金鑰</label>
-        <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-..." value="${esc(apiKey)}"></div>
+        Claude API 金鑰（到 console.anthropic.com 申請），每張照片會產生少量 API 費用。金鑰只存在這支手機，不會放進備份檔。</p>
+      <p class="small muted">建議在 Anthropic Console 為這把金鑰設定每月用量上限，萬一外洩損失也有限。不再使用時可以按「清除金鑰」。</p>
+      <div class="field"><label>API 金鑰${apiKey ? `<span class="small muted">（已設定，結尾 ${esc(apiKey.slice(-4))}）</span>` : ''}</label>
+        <input id="s-key" type="password" autocomplete="new-password" placeholder="${apiKey ? '留空表示沿用目前的金鑰' : 'sk-ant-...'}"></div>
       <div class="field"><label>模型</label>
         <select id="s-model">${AI_MODELS.map(m => `<option value="${m.id}" ${m.id === model ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
       <button class="btn primary block" id="s-save-key">儲存</button>
+      ${apiKey ? '<button class="btn danger block" style="margin-top:8px" id="s-clear-key">清除金鑰</button>' : ''}
     </div>
 
     <div class="card">
@@ -143,10 +145,21 @@ export async function renderSettings(root) {
     renderSettings(root);
   };
 
+  // 金鑰不再顯示在輸入框裡（只顯示結尾 4 碼）；留空儲存就沿用原本的金鑰
   $('#s-save-key', root).onclick = async () => {
-    await db.setSetting('apiKey', $('#s-key', root).value.trim());
+    const key = $('#s-key', root).value.trim();
+    if (key) await db.setSetting('apiKey', key);
     await db.setSetting('aiModel', $('#s-model', root).value);
     toast('已儲存');
+    renderSettings(root);
+  };
+  const clearKey = $('#s-clear-key', root);
+  if (clearKey) clearKey.onclick = async () => {
+    if (!confirm('確定從這支手機清除 API 金鑰？清除後要重新輸入才能使用 AI 辨識。')) return;
+    try { await db.del('settings', 'apiKey'); }
+    catch { return toast('清除失敗，請再試一次', 'over'); }
+    toast('已清除金鑰');
+    renderSettings(root);
   };
 
   const editCat = c => {

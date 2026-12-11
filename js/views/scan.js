@@ -177,7 +177,10 @@ export function startPhotoAi() {
       const msg = status === 401 ? 'API 金鑰無效，請到設定檢查'
         : status === 429 ? 'AI 使用量過高，請稍後再試'
         : status === 529 || status === 503 ? 'AI 服務忙碌中，請稍後再試'
-        : e?.message || '辨識失敗';
+        : status >= 500 ? `AI 服務暫時有問題（${status}），請稍後再試`
+        // 其他 4xx 重試也不會成功，顯示 API 給的原因（錯誤訊息不含金鑰）
+        : status ? `AI 拒絕這次請求（${status}）：${e?.error?.error?.message || e.message}`
+        : e?.message || '辨識失敗'; // 包含 ai-ocr.js 已轉成中文的「連不上 AI 服務」
       toast(msg.length > 120 ? msg.slice(0, 120) + '…' : msg, 'over');
     }
   };

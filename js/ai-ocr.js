@@ -1,5 +1,6 @@
 // 用 Claude 辨識發票／收據照片（API 金鑰只存在本機，直接由瀏覽器呼叫）
 import { db } from './db.js';
+import { ymd } from './util.js';
 
 export const AI_MODELS = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5（最準確，預設）' },
@@ -9,7 +10,9 @@ export const AI_MODELS = [
 
 let sdkPromise;
 function loadSdk() {
-  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk@1.20.0'); // 固定版本：升級前先確認相容
+  // 固定版本：升級前先確認相容。載入失敗（例如離線）時不記住失敗結果，網路恢復後再按就能重試
+  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk@1.20.0')
+    .catch(e => { sdkPromise = null; throw Object.assign(new Error('連不上 AI 服務，請確認網路後再試'), { offline: true, cause: e }); });
   return sdkPromise;
 }
 
@@ -29,7 +32,7 @@ export async function recognizeReceipt(file, categories) {
   if (!apiKey) throw new Error('請先到「設定」填入 Claude API 金鑰');
   const model = await db.getSetting('aiModel', AI_MODELS[0].id);
 
-  const [{ default: Anthropic }, data] = await Promise.all([loadSdk(), imageToBase64(file)]);
+  const [{ default: Anthropic, APIConnectionError }, data] = await Promise.all([loadSdk(), imageToBase64(file)]);
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
 
   const catIds = categories.map(c => c.id);
@@ -58,7 +61,8 @@ export async function recognizeReceipt(file, categories) {
   const catList = categories.map(c => `${c.id}=${c.name}`).join('、');
   const params = {
     model,
-    max_tokens: 4000,
+    // Opus 5.5 一定會先思考，思考也算在 max_tokens 裡；給太少會讓 JSON 被截斷
+    max_tokens: 16000,
     output_config: { format: { type: 'json_schema', schema } },
     messages: [{
       role: 'user',
@@ -66,27 +70,36 @@ export async function recognizeReceipt(file, categories) {
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
         { type: 'text', text:
           `這是一張台灣的發票或收據照片。請讀出消費日期、店家、總金額、發票號碼與品項，並從以下分類挑一個最適合的：${catList}。` +
-          `金額以收據上的「總計／應付」為準。今天是 ${new Date().toISOString().slice(0, 10)}。` },
+          `金額以收據上的「總計／應付」為準。今天是 ${ymd()}。` },
       ],
     }],
   };
 
   let res;
-  if (model === 'claude-haiku-5-5') {
-    res = await client.messages.create(params);
-  } else {
-    // Opus / Sonnet 若被安全機制拒絕，伺服器端自動改用備援模型
-    res = await client.beta.messages.create({
-      ...params,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-    });
+  try {
+    if (model === 'claude-haiku-5-5') {
+      res = await client.messages.create(params); // Haiku 5.5 沒有伺服器端備援模型
+    } else {
+      // Opus / Sonnet 若被安全機制拒絕，伺服器端自動改用備援模型
+      res = await client.beta.messages.create({
+        ...params,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+      });
+    }
+  } catch (e) {
+    // 連線失敗或逾時（APIConnectionTimeoutError 是它的子類別）
+    if (e instanceof APIConnectionError) throw Object.assign(new Error('連不上 AI 服務，請確認網路後再試'), { offline: true, cause: e });
+    throw e;
   }
 
   if (res.stop_reason === 'refusal') throw new Error('AI 無法處理這張照片，請改用手動輸入');
+  if (res.stop_reason === 'max_tokens') throw new Error('辨識結果不完整（品項太多），請重試或改用手動輸入');
   const text = res.content.find(b => b.type === 'text')?.text;
   if (!text) throw new Error('AI 沒有回傳結果');
-  const out = JSON.parse(text);
+  let out;
+  try { out = JSON.parse(text); }
+  catch { throw new Error('辨識結果不完整，請重試'); }
   if (!out.is_receipt) throw new Error('照片看起來不是發票或收據');
   return out;
 }
