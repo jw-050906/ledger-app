@@ -27,6 +27,14 @@ export function nextDate(rule, after = rule.lastRun) {
   return null;
 }
 
+// 今天以前（不含今天）的最後一期；沒有就回傳原本的 lastRun。
+// 重新啟用時用來跳過停用期間，今天到期的那一期仍會照常記
+export function lastBefore(rule, today = ymd()) {
+  let last = rule.lastRun || null;
+  for (let d = nextDate(rule, last), guard = 0; d && d < today && guard < 2000; d = nextDate(rule, last), guard++) last = d;
+  return last;
+}
+
 // 補記一期：交易和規則的 lastRun 在同一個 transaction 裡寫入，
 // 而且寫入前重新讀一次規則，若別的執行（其他分頁、重複觸發）已補過這一期就跳過，
 // 所以中途被關掉或同時執行都不會重複入帳。回傳 { added, rule }（rule 為最新的規則）

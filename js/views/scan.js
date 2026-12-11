@@ -133,9 +133,17 @@ export function startPhotoAi() {
     try {
       const cats = await getCategories('expense');
       const r = await recognizeReceipt(file, cats);
+      // 只接受台灣統一發票號碼格式（2 個英文字母 + 8 位數字）；「無」、收據序號等一律不當成發票號碼
+      const invoiceNo = String(r.invoice_no || '').normalize('NFKC').toUpperCase().replace(/[\s-]/g, '');
+      r.invoice_no = /^[A-Z]{2}\d{8}$/.test(invoiceNo) ? invoiceNo : '';
       if (r.invoice_no) {
         const dup = await db.txByInvoice(r.invoice_no);
-        if (dup) { closeModal(); return toast(`發票 ${r.invoice_no} 已記過了`, 'warn'); }
+        // AI 可能讀錯號碼，所以重複時讓使用者決定，不直接擋下；
+        // 仍要記的話就不帶這個號碼，避免兩筆共用同一號碼，影響之後的重複檢查
+        if (dup) {
+          if (!confirm(`發票 ${r.invoice_no} 已在 ${dup.date} 記過 ${money(dup.amount)}。\n仍要記這一筆嗎？（會以不含發票號碼的方式記錄）`)) { closeModal(); return toast('已取消，沒有重複記帳'); }
+          r.invoice_no = '';
+        }
       }
       // 你以前對這家店選過的分類優先，其次才用 AI 的建議
       const learned = await suggestCategory({ store: r.store });

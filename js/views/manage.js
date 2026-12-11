@@ -2,7 +2,7 @@
 import { db } from '../db.js';
 import { getCategories, catMap } from '../categories.js';
 import { $, $$, esc, money, ymd, toast } from '../util.js';
-import { FREQS, nextDate, runRecurring } from '../recurring.js';
+import { FREQS, nextDate, runRecurring, lastBefore } from '../recurring.js';
 import { listRules, deleteRule } from '../rules.js';
 
 // 疊在原本視窗上面的第二層視窗，關掉後回到原本的編輯畫面
@@ -125,6 +125,15 @@ export async function openRecurringEditor(item = {}, onDone) {
       if (isEdit) rec.id = r.id;
       // 從交易帶入時，那一筆已經記過了，從下一期開始自動記
       if (!isEdit && item.date && item.date === r.startDate) rec.lastRun = r.startDate;
+      // 從停用改回啟用：停用期間的各期預設不補記，除非使用者選擇補記
+      if (isEdit && !item.active && rec.active) {
+        const skipTo = lastBefore(rec);
+        if (skipTo && skipTo !== rec.lastRun) {
+          const missed = [];
+          for (let d = nextDate(rec); d && d <= skipTo; d = nextDate(rec, d)) missed.push(d);
+          if (!confirm(`停用期間有 ${missed.length} 期沒有入帳（${missed[0]}${missed.length > 1 ? ` ～ ${missed.at(-1)}` : ''}）。\n要補記這些期數嗎？\n\n按「確定」補記，按「取消」不補記，從今天起照常記。`)) rec.lastRun = skipTo;
+        }
+      }
       // 編輯期間若補記已推進 lastRun，保留較新的值，避免把舊值寫回而重複入帳
       await db.transact(['recurring'], t => {
         const s = t.objectStore('recurring');
