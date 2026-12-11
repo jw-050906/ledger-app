@@ -56,7 +56,10 @@ export async function openQuickEditor(item = {}, onDone) {
       q.categoryId = b.dataset.cat; $$('[data-cat]', box).forEach(x => x.classList.toggle('on', x === b));
     });
     const c = $('#q-cancel', box); if (c) c.onclick = close;
-    const d = $('#q-del', box); if (d) d.onclick = async () => { await db.del('quick', q.id); close(); toast('已刪除'); changed(); onDone?.(); };
+    const d = $('#q-del', box); if (d) d.onclick = async () => {
+      if (!confirm(`刪除常用項目「${q.label}」？（已經記下的紀錄會保留）`)) return;
+      await db.del('quick', q.id); close(); toast('已刪除'); changed(); onDone?.();
+    };
     $('#q-save', box).onclick = async () => {
       sync();
       if (!q.label) return toast('請輸入名稱');
@@ -114,7 +117,7 @@ export async function openRecurringEditor(item = {}, onDone) {
     const c = $('#r-cancel', box); if (c) c.onclick = close;
     const d = $('#r-del', box); if (d) d.onclick = async () => {
       if (!confirm('刪除這個固定收支？（已經記下的紀錄會保留）')) return;
-      await db.del('recurring', r.id); close(); toast('已刪除'); onDone?.();
+      await db.del('recurring', r.id); close(); toast('已刪除'); changed(); onDone?.();
     };
     $('#r-save', box).onclick = async () => {
       sync();

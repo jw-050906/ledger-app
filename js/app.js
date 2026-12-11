@@ -1,4 +1,4 @@
-import { $, $$, esc, money, levelOf, toast } from './util.js';
+import { $, $$, esc, money, levelOf, toast, closeByBackdrop } from './util.js';
 import { runRecurring } from './recurring.js';
 import { getCategories } from './categories.js';
 import { monthUsage, barHtml } from './budget-calc.js';
@@ -75,7 +75,7 @@ $('.tabbar a[data-tab=list]').addEventListener('click', () => {
   resetListFilter();
   if (current() === 'list') route().catch(showFatal); // 已在明細頁時 hash 不會變，要自己重畫
 });
-$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') e.currentTarget.hidden = true; });
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeByBackdrop(); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

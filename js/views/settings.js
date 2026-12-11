@@ -53,8 +53,9 @@ export async function renderSettings(root) {
   const apiKey = await db.getSetting('apiKey', '');
   const model = await db.getSetting('aiModel', AI_MODELS[0].id);
   const cats = await getCategories();
-  const count = (await db.all('transactions')).length;
-  const photoN = (await db.all('photos')).length;
+  // 只要數量，不用把所有紀錄和照片讀進記憶體
+  const count = await db.count('transactions');
+  const photoN = await db.count('photos');
 
   root.innerHTML = `
     <div class="card">
@@ -103,12 +104,26 @@ export async function renderSettings(root) {
 
   $('#s-backup', root).onclick = async () => {
     toast('準備備份中…');
-    const data = { app: 'ledger', version: 2, exportedAt: new Date().toISOString() };
-    for (const s of BACKUP_STORES) data[s] = await db.all(s);
-    data.photos = [];
-    // 沒有影像資料的壞照片略過，不讓一張壞照片害整份備份失敗
-    for (const p of (await db.all('photos')).filter(p => p.blob)) data.photos.push({ ...p, blob: undefined, type: p.blob.type, data: await blobToBase64(p.blob) });
-    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `記帳完整備份-${ymd()}.json`);
+    try {
+      const data = { app: 'ledger', version: 2, exportedAt: new Date().toISOString() };
+      for (const s of BACKUP_STORES) data[s] = await db.all(s);
+      // 照片一張一張轉成小段資料再接起來，不組成一個超大字串，照片很多時手機才不會記憶體不足
+      const parts = [JSON.stringify(data).slice(0, -1), ',"photos":['];
+      let n = 0, skipped = 0;
+      for (const p of await db.all('photos')) {
+        // 沒有影像資料或讀不出來的壞照片略過，不讓一張壞照片害整份備份失敗
+        let b64;
+        try { b64 = p.blob ? await blobToBase64(p.blob) : null; } catch { b64 = null; }
+        if (!b64) { skipped++; continue; }
+        const one = JSON.stringify({ ...p, blob: undefined, type: p.blob.type, data: b64 });
+        parts.push(new Blob([(n++ ? ',' : '') + one]));
+      }
+      parts.push(']}');
+      download(new Blob(parts, { type: 'application/json' }), `記帳完整備份-${ymd()}.json`);
+      if (skipped) toast(`備份完成，有 ${skipped} 張照片損壞無法備份，已略過`, 'warn');
+    } catch (err) {
+      toast(`備份失敗（${err?.message || err}）`, 'over');
+    }
   };
 
   $('#s-restore', root).onchange = async e => {

@@ -1,5 +1,5 @@
 import { getCategories } from '../categories.js';
-import { $, $$, esc, money, ymd, toast } from '../util.js';
+import { $, $$, esc, money, ymd, addDays, toast } from '../util.js';
 import { saveTx, toastSaved, saveErrorMsg } from './tx-form.js';
 import { startQrScan, startPhotoAi } from './scan.js';
 import { db } from '../db.js';
@@ -29,10 +29,12 @@ const DEFAULT_NOTES = {
   'income-other': ['退款', '發票中獎', '二手出售'],
 };
 
-// 統計過去備註的使用次數：{ 分類id: { 備註: 次數 } }
+// 統計最近半年備註的使用次數：{ 分類id: { 備註: 次數 } }
+// 只看最近的紀錄：每次打開記帳頁都會算，資料多了也不會變慢，建議也比較貼近現在的習慣
+const NOTE_HISTORY_DAYS = 180;
 async function noteHistory() {
   const h = {};
-  for (const t of await db.all('transactions')) {
+  for (const t of await db.txBetween(ymd(addDays(new Date(), -NOTE_HISTORY_DAYS)), '9999-12-31')) {
     const n = (t.note || '').trim();
     if (!n || n.length > 12) continue;
     (h[t.categoryId] ||= {})[n] = (h[t.categoryId][n] || 0) + 1;

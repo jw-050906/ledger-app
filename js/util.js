@@ -5,9 +5,10 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// 金額最多存到小數兩位（saveTx 會四捨五入），顯示時有小數才顯示，避免 $0.4 被顯示成 $0
 export function money(n) {
-  const v = Math.round(Number(n) || 0);
-  return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('zh-TW');
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('zh-TW', { maximumFractionDigits: 2 });
 }
 
 const pad = n => String(n).padStart(2, '0');
@@ -50,18 +51,31 @@ export function toast(msg, level = '') {
   toastTimer = setTimeout(() => { el.hidden = true; }, level ? 4000 : 2200);
 }
 
+// 點背景關閉視窗前要先問的函式（回傳 false 就不關）；每次開新視窗都會重設
+let backdropGuard = null;
+export function setBackdropGuard(fn) { backdropGuard = fn; }
+export function closeByBackdrop() {
+  if (backdropGuard && backdropGuard() === false) return;
+  backdropGuard = null;
+  $('#modal').hidden = true; // 只隱藏不清空：掃描視窗靠 hidden 判斷相機該不該停
+}
+
 export function openModal(html) {
+  backdropGuard = null;
   $('#modal-box').innerHTML = html;
   $('#modal').hidden = false;
   return $('#modal-box');
 }
 export function closeModal() {
+  backdropGuard = null;
   $('#modal').hidden = true;
   $('#modal-box').innerHTML = '';
 }
 
+// 預算用到這個比例就變橘色並提醒（顏色與記帳後的提醒用同一個門檻）
+export const BUDGET_WARN_RATIO = 0.8;
 export function levelOf(ratio) {
   if (ratio > 1) return 'over';
-  if (ratio >= 0.7) return 'warn';
+  if (ratio >= BUDGET_WARN_RATIO) return 'warn';
   return 'ok';
 }

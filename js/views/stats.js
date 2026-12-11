@@ -62,7 +62,7 @@ export async function renderStats(root) {
     </div>
     ${sel.length ? `
     <div class="card"><h2>分類占比</h2><div class="chart-box"><canvas id="pie"></canvas></div></div>
-    <div class="card"><h2>${byDay ? '每日' : '每月'}趨勢 <span class="small muted">（日均 ${money(avgDay)}）</span></h2>
+    <div class="card"><h2>${byDay ? '每日' : '每月'}趨勢 <span class="small muted">（日均 ${money(Math.round(avgDay))}）</span></h2>
       <div class="chart-box"><canvas id="bar"></canvas></div></div>
     <div class="card"><h2>分類排行</h2>
       ${ranked.map(([cid, v], i) => `<div class="rank-row" data-cat="${esc(cid)}">

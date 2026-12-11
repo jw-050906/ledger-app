@@ -1,7 +1,7 @@
 // 共用的交易編輯／確認表單（彈出視窗）：編輯明細、確認 QR 或 AI 辨識結果都用這個
 import { db } from '../db.js';
 import { getCategories } from '../categories.js';
-import { $, $$, esc, money, ymd, isValidYmd, toast, openModal, closeModal } from '../util.js';
+import { $, $$, esc, money, ymd, isValidYmd, toast, openModal, closeModal, setBackdropGuard } from '../util.js';
 import { monthUsage, checkBudgetAlert } from '../budget-calc.js';
 import { compressPhotos, viewPhoto } from '../photos.js';
 import { learn, suggestCategory } from '../rules.js';
@@ -19,6 +19,10 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
   const pending = await compressPhotos(photos);
   const urls = [];
   let catTouched = isEdit || !!t.categoryId;
+  // 用來判斷有沒有未儲存的修改（點背景關閉時要不要先問）
+  const snapshot = () => JSON.stringify([t.type, t.amount, t.categoryId, t.date, t.store, t.note, pending.length, removed.size]);
+  let initial = null; // 第一次畫好表單後，以輸入框實際的值為準記下來
+  let busy = false;   // 儲存或刪除進行中：這段期間不能關閉視窗，避免以為取消了其實已經存進去
   // 只有辨識到的原始日期真的無效時才提它；使用者自己清空日期就只說「請選擇日期」
   const badRaw = rawDate && !isValidYmd(rawDate) ? rawDate : '';
   const dateMsgText = () => !t.date ? `${badRaw ? `辨識到的日期「${badRaw}」無效，` : ''}請選擇日期`
@@ -119,15 +123,26 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
       el.textContent = m ? `⚠️ ${m}` : '';
     };
     const done = () => { urls.forEach(u => URL.revokeObjectURL(u)); closeModal(); };
-    $('[data-act=close]', box).onclick = done;
+    // 點背景關閉：掃描或 AI 辨識的新紀錄還沒存、或改過內容時先確認，避免辨識結果或修改不見
+    if (initial === null) { sync(); initial = snapshot(); }
+    setBackdropGuard(() => {
+      if (busy) return false;
+      sync();
+      if ((!isEdit || snapshot() !== initial) && !confirm(isEdit ? '修改還沒儲存，確定要關閉嗎？' : '這筆還沒記下來，確定要關閉嗎？')) return false;
+      done();
+      return true;
+    });
+    $('[data-act=close]', box).onclick = () => { if (!busy) done(); };
     $('[data-act=save]', box).onclick = async e => {
       sync();
       if (!(t.amount > 0)) return toast('請輸入金額');
       if (!isValidYmd(t.date)) return toast('請選擇日期');
       e.target.disabled = true;
+      busy = true;
       let res;
       try { res = await saveTx(t, { newPhotos: pending, removedPhotoIds: [...removed] }); }
       catch (err) { e.target.disabled = false; return toast(saveErrorMsg(err), 'over'); }
+      finally { busy = false; }
       done();
       toastSaved(isEdit ? '已更新' : `已記錄 ${money(t.amount)}`, res);
       onSaved?.();
@@ -141,8 +156,10 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
     const del = $('[data-act=delete]', box);
     if (del) del.onclick = async () => {
       if (!confirm('確定刪除這筆紀錄（含照片）？')) return;
+      busy = true;
       try { await db.deleteTx(t.id); }
       catch (err) { return toast(`刪除失敗，紀錄沒有變動（${err?.message || err}）`, 'over'); }
+      finally { busy = false; }
       done();
       toast('已刪除');
       window.dispatchEvent(new Event('ledger:changed'));

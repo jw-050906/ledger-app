@@ -4,6 +4,11 @@ import { ymd, parseYmd, addDays } from './util.js';
 
 export const FREQS = { monthly: '每月', weekly: '每週', yearly: '每年' };
 
+// 往後找下一期時最多試幾期（每週約 38 年），避免規則資料異常時無窮迴圈
+const MAX_PERIODS = 2000;
+// 每次開 App 單一規則最多補記幾期（每週約 7 年），避免一次寫入大量紀錄
+const MAX_CATCH_UP = 400;
+
 // 第 n 次（從 0 開始）的發生日
 function nth(rule, n) {
   const s = parseYmd(rule.startDate);
@@ -20,7 +25,7 @@ function nth(rule, n) {
 }
 
 export function nextDate(rule, after = rule.lastRun) {
-  for (let n = 0; n < 2000; n++) {
+  for (let n = 0; n < MAX_PERIODS; n++) {
     const d = ymd(nth(rule, n));
     if (!after || d > after) return d;
   }
@@ -31,7 +36,7 @@ export function nextDate(rule, after = rule.lastRun) {
 // 重新啟用時用來跳過停用期間，今天到期的那一期仍會照常記
 export function lastBefore(rule, today = ymd()) {
   let last = rule.lastRun || null;
-  for (let d = nextDate(rule, last), guard = 0; d && d < today && guard < 2000; d = nextDate(rule, last), guard++) last = d;
+  for (let d = nextDate(rule, last), guard = 0; d && d < today && guard < MAX_PERIODS; d = nextDate(rule, last), guard++) last = d;
   return last;
 }
 
@@ -59,7 +64,7 @@ function addOccurrence(ruleId, date) {
 async function run(today) {
   let added = 0;
   for (let rule of await db.all('recurring')) {
-    for (let guard = 0; rule?.active && guard < 400; guard++) {
+    for (let guard = 0; rule?.active && guard < MAX_CATCH_UP; guard++) {
       const d = nextDate(rule);
       if (!d || d > today) break;
       const out = await addOccurrence(rule.id, d);

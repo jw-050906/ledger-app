@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { monthRange, money, levelOf } from './util.js';
+import { monthRange, money, levelOf, BUDGET_WARN_RATIO } from './util.js';
 import { catMap } from './categories.js';
 
 export async function getBudgets() {
@@ -31,7 +31,7 @@ export async function monthUsage(date = new Date()) {
   return { from, to, spent, spentByCat, budgets, daysLeft, daysInMonth: end.getDate() };
 }
 
-// 記帳後檢查是否跨過 80% / 100% 門檻；有跨過就回傳 { msg, level }，由呼叫端和「已記錄」合併顯示
+// 記帳後檢查是否跨過提醒門檻（BUDGET_WARN_RATIO）或 100%；有跨過就回傳 { msg, level }，由呼叫端和「已記錄」合併顯示
 export async function checkBudgetAlert(tx, before) {
   if (tx.type !== 'expense') return null;
   const after = await monthUsage();
@@ -41,7 +41,7 @@ export async function checkBudgetAlert(tx, before) {
   const cross = (prev, now, limit, label) => {
     if (!limit) return;
     if (prev <= limit && now > limit) { msgs.push(`${label}已超支 ${money(now - limit)}`); level = 'over'; }
-    else if (prev < limit * 0.8 && now >= limit * 0.8) { msgs.push(`${label}已用 ${Math.round(now / limit * 100)}%`); if (!level) level = 'warn'; }
+    else if (prev < limit * BUDGET_WARN_RATIO && now >= limit * BUDGET_WARN_RATIO) { msgs.push(`${label}已用 ${Math.round(now / limit * 100)}%`); if (!level) level = 'warn'; }
   };
   cross(before.spent, after.spent, after.budgets.total, '本月總預算');
   const cid = tx.categoryId;

@@ -1,3 +1,5 @@
+import { toast } from './util.js';
+
 // 輕量 IndexedDB 包裝：交易、分類、預算、設定都存在手機本機
 const DB_NAME = 'ledger-db';
 const DB_VERSION = 2;
@@ -34,7 +36,12 @@ function open() {
     req.onsuccess = () => {
       const db = req.result;
       // 新版 App 要升級資料庫時，舊分頁讓出連線並重新載入
-      db.onversionchange = () => { db.close(); location.reload(); };
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = undefined;
+        toast('App 已更新，即將重新載入…', 'warn');
+        setTimeout(() => location.reload(), 1500);
+      };
       resolve(db);
     };
     req.onerror = () => reject(req.error);
@@ -68,6 +75,7 @@ export const db = {
   async get(name, key) { return wrap((await store(name)).get(key)); },
   async put(name, value) { return wrap((await store(name, 'readwrite')).put(value)); },
   async del(name, key) { return wrap((await store(name, 'readwrite')).delete(key)); },
+  async count(name) { return wrap((await store(name)).count()); },
   async clear(name) { return wrap((await store(name, 'readwrite')).clear()); },
 
   // 交易：依日期區間查詢（含頭尾，YYYY-MM-DD）

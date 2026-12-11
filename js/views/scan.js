@@ -6,6 +6,9 @@ import { parseInvoiceQr, isLeftQr, isRightQr, decodeQrBytes } from '../invoice-q
 import { recognizeReceipt } from '../ai-ocr.js';
 import { openTxEditor } from './tx-form.js';
 
+// 讀到左側 QR 後，等右側 QR 的時間；超過就只用左側的品項記帳
+const RIGHT_QR_WAIT_MS = 5000;
+
 let stream = null;
 let rafId = 0;
 
@@ -43,7 +46,7 @@ async function finishInvoice(left, right) {
     type: 'expense', amount: inv.total, date: inv.date, categoryId,
     items: inv.items, invoiceNo: inv.invoiceNo, source: 'qr',
     note: inv.needsRight ? '（部分品項在右側 QR 未讀取）' : '',
-  }, { title: '確認電子發票', rawDate: inv.date, onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
+  }, { title: '確認電子發票', rawDate: inv.date });
 }
 
 export async function startQrScan() {
@@ -89,7 +92,7 @@ export async function startQrScan() {
       if (!inv.needsRight || right) { finish(); return true; }
       msg.innerHTML = `已讀到 ${money(inv.total)}，請再對準<strong>右側</strong> QR Code 讀取其餘品項…`;
       $('#sc-skip', box).classList.remove('hidden');
-      waitTimer = setTimeout(finish, 5000);
+      waitTimer = setTimeout(finish, RIGHT_QR_WAIT_MS);
     } else if (isRightQr(text) && !right) {
       right = text;
       if (left) { finish(); return true; }
@@ -117,15 +120,22 @@ export async function startQrScan() {
       video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false,
     });
   } catch (e) {
-    msg.textContent = '無法開啟相機（需要 HTTPS 並允許相機權限）。可改從相簿選照片或用 AI 辨識。';
+    if (scanOpen()) msg.textContent = '無法開啟相機（需要 HTTPS 並允許相機權限）。可改從相簿選照片或用 AI 辨識。';
     return;
   }
+  // 等相機權限的期間使用者已經關掉掃描視窗（或改用 AI）：立刻關相機，不要在背景一直開著
+  if (!scanOpen()) { stopCamera(); return; }
   video.srcObject = stream;
-  await video.play();
+  try { await video.play(); }
+  catch {
+    stopCamera();
+    msg.textContent = '相機畫面無法播放。可改從相簿選照片或用 AI 辨識。';
+    return;
+  }
   let last = 0;
   const tick = ts => {
     if (!stream) return;
-    if ($('#modal').hidden) return stopCamera(); // 點背景關閉視窗時一併關相機
+    if (!scanOpen()) return stopCamera(); // 點背景關閉、按關閉或改開其他視窗時一併關相機
     if (ts - last > 120 && video.readyState >= 2) {
       last = ts;
       if (handle(readQr(video, video.videoWidth, video.videoHeight, canvas))) return;
@@ -170,7 +180,7 @@ export function startPhotoAi() {
       openTxEditor({
         type: 'expense', amount: r.total, date: !rawDate ? ymd() : isValidYmd(rawDate) ? rawDate : '',
         store: r.store, categoryId: catId, items: r.items, invoiceNo: r.invoice_no || undefined, source: 'ai',
-      }, { title: '確認 AI 辨識結果', photos: [file], rawDate, onSaved: () => window.dispatchEvent(new Event('ledger:changed')) });
+      }, { title: '確認 AI 辨識結果', photos: [file], rawDate });
     } catch (e) {
       closeModal();
       const status = e?.status;

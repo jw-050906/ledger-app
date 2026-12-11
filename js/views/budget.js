@@ -1,6 +1,8 @@
 import { getCategories } from '../categories.js';
-import { $, $$, esc, money, levelOf, toast, openModal, closeModal } from '../util.js';
+import { $, $$, esc, money, levelOf, toast, openModal, closeModal, BUDGET_WARN_RATIO } from '../util.js';
 import { monthUsage, setBudget, barHtml } from '../budget-calc.js';
+
+const WARN_PCT = Math.round(BUDGET_WARN_RATIO * 100);
 
 export async function renderBudget(root) {
   const u = await monthUsage();
@@ -26,8 +28,8 @@ export async function renderBudget(root) {
         ${barHtml(u.spent, total)}
         <div class="kpis" style="margin:12px 0 0">
           <div class="kpi"><div class="l">${remain >= 0 ? '剩餘' : '超支'}</div><div class="v txt-${lv}">${money(Math.abs(remain))}</div></div>
-          <div class="kpi"><div class="l">剩 ${u.daysLeft} 天・每日可花</div><div class="v">${money(perDay)}</div></div>
-          <div class="kpi"><div class="l">照目前速度月底</div><div class="v ${pace > total ? 'txt-over' : ''}">${money(pace)}</div></div>
+          <div class="kpi"><div class="l">剩 ${u.daysLeft} 天・每日可花</div><div class="v">${money(Math.round(perDay))}</div></div>
+          <div class="kpi"><div class="l">照目前速度月底</div><div class="v ${pace > total ? 'txt-over' : ''}">${money(Math.round(pace))}</div></div>
         </div>` : `<p class="muted small">尚未設定總預算。本月已支出 ${money(u.spent)}。</p>`}
     </div>
 
@@ -47,7 +49,7 @@ export async function renderBudget(root) {
         </div>`;
       }).join('')}
     </div>
-    <p class="small muted">進度條顏色：綠色 &lt;70%、黃色 70–100%、紅色 超支。超過 80% 或 100% 時記帳會跳提醒。</p>
+    <p class="small muted">進度條顏色：綠色 &lt;${WARN_PCT}%、黃色 ${WARN_PCT}–100%、紅色 超支。超過 ${WARN_PCT}% 或 100% 時記帳會跳提醒。</p>
   `;
 
   $$('[data-edit]', root).forEach(b => b.onclick = () => {

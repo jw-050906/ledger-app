@@ -34,9 +34,13 @@ export async function photoCount(txId) {
 
 // 把 Blob 轉成 base64（備份用）與反向
 export function blobToBase64(blob) {
-  return new Promise(res => {
+  return new Promise((res, rej) => {
     const r = new FileReader();
-    r.onload = () => res(r.result.split(',')[1]);
+    r.onload = () => {
+      const b64 = String(r.result).split(',')[1];
+      if (typeof b64 === 'string') res(b64); else rej(new Error('照片資料格式不正確'));
+    };
+    r.onerror = () => rej(r.error || new Error('照片讀取失敗'));
     r.readAsDataURL(blob);
   });
 }
