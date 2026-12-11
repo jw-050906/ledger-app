@@ -8,6 +8,7 @@ import { compressPhoto } from '../photos.js';
 import { openQuickEditor } from './manage.js';
 
 const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), note: '', catTouched: false, photos: [] };
+let saving = false; // 正在存檔（放在模組層級，重新繪製畫面也不會被重設）
 
 // 內建的備註建議（還沒有記帳紀錄時也有選項可點）
 const DEFAULT_NOTES = {
@@ -62,7 +63,7 @@ export async function renderAdd(root) {
       <button class="btn" id="btn-ai">🤖 拍照 AI 辨識</button>
     </div>
     <div class="chips">
-      ${quick.map(q => `<button class="chip" data-quick="${q.id}">${allCats[q.categoryId]?.icon || ''} ${esc(q.label)}<strong>${money(q.amount)}</strong></button>`).join('')}
+      ${quick.map(q => `<button class="chip" data-quick="${esc(q.id)}">${esc(allCats[q.categoryId]?.icon || '')} ${esc(q.label)}<strong>${money(q.amount)}</strong></button>`).join('')}
       <button class="chip ghost" id="add-quick">＋ 常用</button>
     </div>
     <div class="card">
@@ -73,10 +74,10 @@ export async function renderAdd(root) {
       </div>
       <div class="amount-display ${state.type}" id="amount">${esc(state.expr) || '0'}</div>
       <div class="cat-grid">${cats.map(c => `
-        <button data-cat="${c.id}" class="${c.id === state.categoryId ? 'on' : ''}"><span class="ic">${c.icon}</span>${esc(c.name)}</button>`).join('')}
+        <button data-cat="${esc(c.id)}" class="${c.id === state.categoryId ? 'on' : ''}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}
       </div>
       <div class="row" style="margin-top:10px">
-        <input class="inp" id="date" type="date" value="${state.date}" style="flex:0 0 46%">
+        <input class="inp" id="date" type="date" value="${esc(state.date)}" style="flex:0 0 46%">
         <input class="inp grow" id="note" placeholder="備註（選填）" value="${esc(state.note)}">
         <label class="btn sm" style="flex:none;padding:10px" title="附照片">📎${state.photos.length ? ' ' + state.photos.length : ''}
           <input type="file" accept="image/*" multiple id="photo" hidden></label>
@@ -131,16 +132,17 @@ export async function renderAdd(root) {
     toast(`已附 ${state.photos.length} 張照片，記帳時一起存`);
     renderAdd(root);
   };
-  $$('[data-quick]', root).forEach(b => b.onclick = async () => {
+  $$('[data-quick]', root).forEach(b => b.onclick = () => once(async () => {
     const q = await db.get('quick', Number(b.dataset.quick));
+    if (!q) return toast('這個常用項目已被刪除');
     await saveTx({ type: q.type, amount: q.amount, categoryId: q.categoryId, date: ymd(), note: q.note || q.label, source: 'quick' });
     toast(`已記錄 ${q.label} ${money(q.amount)}（可在明細修改）`);
-  });
+  }));
   $('#add-quick', root).onclick = () => openQuickEditor({ type: state.type, categoryId: state.categoryId }, () => renderAdd(root));
 
   $$('[data-k]', root).forEach(b => b.onclick = async () => {
     const k = b.dataset.k;
-    if (k === 'ok') return submit();
+    if (k === 'ok') return once(submit);
     if (k === '⌫') state.expr = state.expr.slice(0, -1);
     else if (k === '+' || k === '-') {
       if (!state.expr || /[+-]$/.test(state.expr)) return;
@@ -154,6 +156,13 @@ export async function renderAdd(root) {
     }
     refresh();
   });
+
+  // 存檔中再按 ✓ 或常用項目會被忽略，避免連點記成兩筆
+  async function once(fn) {
+    if (saving) return;
+    saving = true;
+    try { await fn(); } finally { saving = false; }
+  }
 
   async function submit() {
     const amount = evalExpr(state.expr);

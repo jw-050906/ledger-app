@@ -21,7 +21,7 @@ async function catGrid(type, selected) {
   const cats = await getCategories(type);
   const sel = cats.some(c => c.id === selected) ? selected : cats[0].id;
   return { sel, html: `<div class="cat-grid">${cats.map(c =>
-    `<button data-cat="${c.id}" class="${c.id === sel ? 'on' : ''}"><span class="ic">${c.icon}</span>${esc(c.name)}</button>`).join('')}</div>` };
+    `<button data-cat="${esc(c.id)}" class="${c.id === sel ? 'on' : ''}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}</div>` };
 }
 
 function changed() { window.dispatchEvent(new Event('ledger:changed')); }
@@ -42,7 +42,7 @@ export async function openQuickEditor(item = {}, onDone) {
       </div>
       <div class="row">
         <div class="field grow"><label>名稱（顯示在記帳頁）</label><input id="q-label" maxlength="10" value="${esc(q.label)}" placeholder="例：早餐"></div>
-        <div class="field" style="width:110px"><label>金額</label><input id="q-amt" type="number" inputmode="decimal" value="${q.amount || ''}"></div>
+        <div class="field" style="width:110px"><label>金額</label><input id="q-amt" type="number" inputmode="decimal" value="${esc(q.amount || '')}"></div>
       </div>
       <div class="field"><label>分類</label>${g.html}</div>
       <div class="row">
@@ -87,13 +87,13 @@ export async function openRecurringEditor(item = {}, onDone) {
       </div>
       <div class="row">
         <div class="field grow"><label>名稱／備註</label><input id="r-note" value="${esc(r.note || r.store)}" placeholder="例：房租、Netflix、薪水"></div>
-        <div class="field" style="width:110px"><label>金額</label><input id="r-amt" type="number" inputmode="decimal" value="${r.amount || ''}"></div>
+        <div class="field" style="width:110px"><label>金額</label><input id="r-amt" type="number" inputmode="decimal" value="${esc(r.amount || '')}"></div>
       </div>
       <div class="field"><label>分類</label>${g.html}</div>
       <div class="row">
         <div class="field grow"><label>頻率</label>
           <select id="r-freq">${Object.entries(FREQS).map(([k, v]) => `<option value="${k}" ${k === r.freq ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-        <div class="field grow"><label>${isEdit ? '起算日' : '第一次入帳日'}</label><input id="r-start" type="date" value="${r.startDate}"></div>
+        <div class="field grow"><label>${isEdit ? '起算日' : '第一次入帳日'}</label><input id="r-start" type="date" value="${esc(r.startDate)}"></div>
       </div>
       <p class="small muted">到了日期，打開 App 時會自動記一筆（標示「固定」）。若第一次入帳日在今天以前，會把之前的也補記。</p>
       ${isEdit ? `<label class="row small" style="margin-bottom:10px"><input type="checkbox" id="r-active" ${r.active ? 'checked' : ''}> 啟用中</label>` : ''}
@@ -125,7 +125,16 @@ export async function openRecurringEditor(item = {}, onDone) {
       if (isEdit) rec.id = r.id;
       // 從交易帶入時，那一筆已經記過了，從下一期開始自動記
       if (!isEdit && item.date && item.date === r.startDate) rec.lastRun = r.startDate;
-      await db.put('recurring', rec);
+      // 編輯期間若補記已推進 lastRun，保留較新的值，避免把舊值寫回而重複入帳
+      await db.transact(['recurring'], t => {
+        const s = t.objectStore('recurring');
+        if (!isEdit) return s.put(rec);
+        s.get(r.id).onsuccess = e => {
+          const cur = e.target.result;
+          if (cur?.lastRun && (!rec.lastRun || cur.lastRun > rec.lastRun)) rec.lastRun = cur.lastRun;
+          s.put(rec);
+        };
+      });
       const n = await runRecurring();
       close();
       toast(n ? `已儲存，並補記 ${n} 筆` : '已儲存固定收支');
@@ -144,15 +153,15 @@ export async function manageSectionsHtml() {
   return `
     <div class="card">
       <div class="row between"><h2>⭐ 常用項目</h2><button class="btn sm" id="m-add-quick">＋ 新增</button></div>
-      ${quick.length ? quick.map(q => `<div class="list-row" data-quick="${q.id}">
-        <span>${cats[q.categoryId]?.icon || '❓'}</span><span class="grow">${esc(q.label)}</span>
+      ${quick.length ? quick.map(q => `<div class="list-row" data-quick="${esc(q.id)}">
+        <span>${esc(cats[q.categoryId]?.icon || '❓')}</span><span class="grow">${esc(q.label)}</span>
         <strong>${money(q.amount)}</strong><span class="muted">›</span></div>`).join('')
         : '<p class="small muted">在記帳頁上方一鍵記帳，例如「早餐 $60」。</p>'}
     </div>
     <div class="card">
       <div class="row between"><h2>🔁 固定收支</h2><button class="btn sm" id="m-add-rec">＋ 新增</button></div>
-      ${rec.length ? rec.map(r => `<div class="list-row" data-rec="${r.id}" style="${r.active ? '' : 'opacity:.5'}">
-        <span>${cats[r.categoryId]?.icon || '❓'}</span>
+      ${rec.length ? rec.map(r => `<div class="list-row" data-rec="${esc(r.id)}" style="${r.active ? '' : 'opacity:.5'}">
+        <span>${esc(cats[r.categoryId]?.icon || '❓')}</span>
         <span class="grow">${esc(r.note)}<br><span class="small muted">${FREQS[r.freq]}・下次 ${r.active ? nextDate(r) : '已停用'}</span></span>
         <strong class="${r.type === 'income' ? 'txt-ok' : ''}">${money(r.amount)}</strong><span class="muted">›</span></div>`).join('')
         : '<p class="small muted">房租、訂閱、薪水等，到期自動記帳。</p>'}
@@ -161,7 +170,7 @@ export async function manageSectionsHtml() {
       <h2>🧠 學到的分類習慣</h2>
       ${rules.length ? `<p class="small muted">輸入這些店家或備註時，會自動選對應分類。改選別的分類並儲存，就會更新。</p>
         ${rules.slice(0, 30).map(r => `<div class="list-row">
-          <span>${cats[r.categoryId]?.icon || '❓'}</span><span class="grow">${esc(r.key)}</span>
+          <span>${esc(cats[r.categoryId]?.icon || '❓')}</span><span class="grow">${esc(r.key)}</span>
           <span class="small muted">${esc(cats[r.categoryId]?.name || '')}</span>
           <button class="btn sm" data-rule="${esc(r.key)}">忘記</button></div>`).join('')}`
         : '<p class="small muted">記帳時填了店家或備註，App 就會記住你選的分類。</p>'}

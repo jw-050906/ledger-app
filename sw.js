@@ -1,5 +1,5 @@
 // 離線快取：App 本體 + CDN 套件。更新檔案後把版本號 +1
-const CACHE = 'ledger-v3';
+const CACHE = 'ledger-v4';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css?v=4',
   './js/app.js', './js/db.js', './js/util.js', './js/categories.js', './js/budget-calc.js',

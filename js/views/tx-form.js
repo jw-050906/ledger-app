@@ -37,13 +37,13 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] 
         <button data-type="income" class="${t.type === 'income' ? 'on' : ''}">收入</button>
       </div>
       <div class="field"><label>金額</label>
-        <input id="f-amount" type="number" inputmode="decimal" min="0" step="1" value="${t.amount || ''}"></div>
+        <input id="f-amount" type="number" inputmode="decimal" min="0" step="1" value="${esc(t.amount || '')}"></div>
       <div class="field"><label>分類</label>
         <div class="cat-grid">${cats.map(c => `
-          <button data-cat="${c.id}" class="${c.id === t.categoryId ? 'on' : ''}"><span class="ic">${c.icon}</span>${esc(c.name)}</button>`).join('')}
+          <button data-cat="${esc(c.id)}" class="${c.id === t.categoryId ? 'on' : ''}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}
         </div></div>
       <div class="row">
-        <div class="field grow"><label>日期</label><input id="f-date" type="date" value="${t.date}"></div>
+        <div class="field grow"><label>日期</label><input id="f-date" type="date" value="${esc(t.date)}"></div>
         <div class="field grow"><label>店家</label><input id="f-store" value="${esc(t.store)}" placeholder="選填"></div>
       </div>
       <div class="field"><label>備註</label><input id="f-note" value="${esc(t.note)}" placeholder="選填"></div>
@@ -54,7 +54,7 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] 
         </div></div>
       ${t.invoiceNo ? `<p class="small muted">發票號碼：${esc(t.invoiceNo)}</p>` : ''}
       ${t.items?.length ? `<details class="card small"><summary>品項（${t.items.length}）</summary>
-        <table class="items-table">${t.items.map(i => `<tr><td>${esc(i.name)}</td><td>×${i.qty}</td><td>${money(i.price * i.qty)}</td></tr>`).join('')}</table>
+        <table class="items-table">${t.items.map(i => `<tr><td>${esc(i.name)}</td><td>×${esc(i.qty)}</td><td>${money(i.price * i.qty)}</td></tr>`).join('')}</table>
       </details>` : ''}
       <button class="btn primary block" data-act="save">${isEdit ? '儲存變更' : '記一筆'}</button>
       <div class="row" style="margin-top:8px">

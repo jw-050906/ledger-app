@@ -65,9 +65,9 @@ export async function renderStats(root) {
     <div class="card"><h2>${byDay ? '每日' : '每月'}趨勢 <span class="small muted">（日均 ${money(avgDay)}）</span></h2>
       <div class="chart-box"><canvas id="bar"></canvas></div></div>
     <div class="card"><h2>分類排行</h2>
-      ${ranked.map(([cid, v], i) => `<div class="rank-row" data-cat="${cid}">
+      ${ranked.map(([cid, v], i) => `<div class="rank-row" data-cat="${esc(cid)}">
         <span class="dot" style="background:${PALETTE[i % PALETTE.length]}"></span>
-        <span class="grow">${cats[cid]?.icon || '❓'} ${esc(cats[cid]?.name || '未分類')}</span>
+        <span class="grow">${esc(cats[cid]?.icon || '❓')} ${esc(cats[cid]?.name || '未分類')}</span>
         <span class="small muted">${Math.round(v / selTotal * 100)}%</span>
         <strong style="min-width:84px;text-align:right">${money(v)}</strong> ›
       </div>`).join('')}

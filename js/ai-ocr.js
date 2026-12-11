@@ -9,7 +9,7 @@ export const AI_MODELS = [
 
 let sdkPromise;
 function loadSdk() {
-  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk');
+  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk@1.20.0'); // 固定版本：升級前先確認相容
   return sdkPromise;
 }
 

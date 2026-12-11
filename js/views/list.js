@@ -34,7 +34,7 @@ export async function renderList(root) {
       <button class="btn sm" id="next">›</button>
     </div>
     <input class="inp" id="q" placeholder="🔍 搜尋備註、店家、品項" value="${esc(state.q)}">
-    ${state.categoryId ? `<p class="small">篩選：${cats[state.categoryId]?.icon} ${esc(cats[state.categoryId]?.name)}
+    ${state.categoryId ? `<p class="small">篩選：${esc(cats[state.categoryId]?.icon)} ${esc(cats[state.categoryId]?.name)}
       <button class="btn sm" id="clear-cat">清除</button></p>` : ''}
     <div class="kpis" style="margin-top:10px">
       <div class="kpi"><div class="l">支出</div><div class="v" style="color:var(--expense)">${money(exp)}</div></div>
@@ -48,9 +48,9 @@ export async function renderList(root) {
           const c = cats[t.categoryId] || { icon: '❓', name: '未分類' };
           const sub = [t.store, t.note].filter(Boolean).join('・') || (t.items?.map(i => i.name).join('、') ?? '');
           const badge = ({ qr: '<span class="badge">發票</span>', ai: '<span class="badge">AI</span>',
-            recurring: '<span class="badge">固定</span>' }[t.source] || '') + (t.photoCount ? ` <span class="small">📎${t.photoCount}</span>` : '');
-          return `<div class="tx" data-id="${t.id}">
-            <div class="ic">${c.icon}</div>
+            recurring: '<span class="badge">固定</span>' }[t.source] || '') + (t.photoCount ? ` <span class="small">📎${esc(t.photoCount)}</span>` : '');
+          return `<div class="tx" data-id="${esc(t.id)}">
+            <div class="ic">${esc(c.icon)}</div>
             <div class="main"><div class="t">${esc(c.name)}${badge}</div><div class="s">${esc(sub)}</div></div>
             <div class="amt ${t.type}">${t.type === 'expense' ? '-' : '+'}${money(t.amount).slice(1)}</div>
           </div>`;

@@ -41,6 +41,13 @@ function open() {
   return dbPromise;
 }
 
+// 新交易的預設欄位
+export function txRecord(tx) {
+  const rec = { createdAt: Date.now(), source: 'manual', items: [], note: '', store: '', ...tx };
+  if (!rec.invoiceNo) delete rec.invoiceNo; // 不讓空值進索引
+  return rec;
+}
+
 function wrap(req) {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
@@ -70,9 +77,21 @@ export const db = {
     return wrap(s.index('invoiceNo').get(no));
   },
   async addTx(tx) {
-    const rec = { createdAt: Date.now(), source: 'manual', items: [], note: '', store: '', ...tx };
-    if (!rec.invoiceNo) delete rec.invoiceNo; // 不讓空值進索引
-    return this.put('transactions', rec);
+    return this.put('transactions', txRecord(tx));
+  },
+
+  // 在同一個 transaction 裡做多個讀寫：全部成功才寫入，任何一步出錯就全部取消。
+  // fn(t, out) 必須同步發出請求（或在請求的 onsuccess 裡繼續發），不能 await。
+  // fn 把結果放進 out；transaction 完成時以 out resolve（fn 的回傳值不會被使用）。
+  async transact(names, fn) {
+    const idb = await open();
+    return new Promise((resolve, reject) => {
+      const t = idb.transaction(names, 'readwrite');
+      const out = {};
+      t.oncomplete = () => resolve(out);
+      t.onabort = () => reject(t.error || new Error('資料庫寫入已取消'));
+      try { fn(t, out); } catch (err) { try { t.abort(); } catch {} reject(err); }
+    });
   },
 
   async photosOf(txId) {

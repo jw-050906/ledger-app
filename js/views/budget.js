@@ -39,9 +39,9 @@ export async function renderBudget(root) {
         const r = limit ? spent / limit : 0;
         return `<div style="padding:8px 0;border-bottom:1px solid var(--line)">
           <div class="row between">
-            <span>${c.icon} ${esc(c.name)}</span>
+            <span>${esc(c.icon)} ${esc(c.name)}</span>
             <span class="small ${limit ? 'txt-' + levelOf(r) : 'muted'}">${money(spent)}${limit ? ' / ' + money(limit) : ''}
-              <button class="btn sm" data-edit="cat:${c.id}" style="margin-left:6px">${limit ? '改' : '設定'}</button></span>
+              <button class="btn sm" data-edit="cat:${esc(c.id)}" style="margin-left:6px">${limit ? '改' : '設定'}</button></span>
           </div>
           ${limit ? `<div style="margin-top:6px">${barHtml(spent, limit)}</div>` : ''}
         </div>`;
