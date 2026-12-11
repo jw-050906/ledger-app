@@ -1,13 +1,13 @@
 import { getCategories } from '../categories.js';
 import { $, $$, esc, money, ymd, toast } from '../util.js';
-import { saveTx } from './tx-form.js';
+import { saveTx, toastSaved } from './tx-form.js';
 import { startQrScan, startPhotoAi } from './scan.js';
 import { db } from '../db.js';
 import { suggestCategory } from '../rules.js';
 import { compressPhoto } from '../photos.js';
 import { openQuickEditor } from './manage.js';
 
-const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), note: '', catTouched: false, photos: [] };
+const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), dateTouched: false, note: '', catTouched: false, photos: [] };
 let saving = false; // 正在存檔（放在模組層級，重新繪製畫面也不會被重設）
 
 // 內建的備註建議（還沒有記帳紀錄時也有選項可點）
@@ -51,7 +51,17 @@ function evalExpr(expr) {
   return parts.reduce((s, p) => s + Number(p), 0);
 }
 
+// 沒手動改過日期時，日期一律是「今天」：App 在背景放過夜再打開，也不會記到舊日期
+function refreshDefaultDate() {
+  if (state.dateTouched || state.date === ymd()) return;
+  state.date = ymd();
+  const input = document.getElementById('date');
+  if (input) input.value = state.date;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDefaultDate(); });
+
 export async function renderAdd(root) {
+  refreshDefaultDate();
   const cats = await getCategories(state.type);
   if (!cats.some(c => c.id === state.categoryId)) state.categoryId = cats[0].id;
   const quick = (await db.all('quick')).sort((a, b) => a.order - b.order);
@@ -115,7 +125,7 @@ export async function renderAdd(root) {
     $$('[data-cat]', root).forEach(x => x.classList.toggle('on', x === b));
     drawNoteChips();
   });
-  $('#date', root).onchange = e => { state.date = e.target.value || ymd(); };
+  $('#date', root).onchange = e => { state.date = e.target.value || ymd(); state.dateTouched = !!e.target.value; };
   noteEl.oninput = e => { state.note = e.target.value; drawNoteChips(); };
   // 輸入備註後，依學到的習慣自動選分類（手動點過分類就不動）
   $('#note', root).onchange = async () => {
@@ -135,8 +145,8 @@ export async function renderAdd(root) {
   $$('[data-quick]', root).forEach(b => b.onclick = () => once(async () => {
     const q = await db.get('quick', Number(b.dataset.quick));
     if (!q) return toast('這個常用項目已被刪除');
-    await saveTx({ type: q.type, amount: q.amount, categoryId: q.categoryId, date: ymd(), note: q.note || q.label, source: 'quick' });
-    toast(`已記錄 ${q.label} ${money(q.amount)}（可在明細修改）`);
+    const res = await saveTx({ type: q.type, amount: q.amount, categoryId: q.categoryId, date: ymd(), note: q.note || q.label, source: 'quick' });
+    toastSaved(`已記錄 ${q.label} ${money(q.amount)}（可在明細修改）`, res);
   }));
   $('#add-quick', root).onclick = () => openQuickEditor({ type: state.type, categoryId: state.categoryId }, () => renderAdd(root));
 
@@ -167,12 +177,12 @@ export async function renderAdd(root) {
   async function submit() {
     const amount = evalExpr(state.expr);
     if (!(amount > 0)) return toast('請輸入金額');
-    await saveTx({
+    const res = await saveTx({
       type: state.type, amount, categoryId: state.categoryId, date: state.date,
       note: state.note.trim(), source: 'manual',
     }, { newPhotos: state.photos });
-    toast(`已記錄 ${money(amount)}`);
-    state.expr = ''; state.note = ''; state.catTouched = false; state.photos = [];
+    toastSaved(`已記錄 ${money(amount)}`, res);
+    state.expr = ''; state.note = ''; state.date = ymd(); state.dateTouched = false; state.catTouched = false; state.photos = [];
     renderAdd(root);
   }
 

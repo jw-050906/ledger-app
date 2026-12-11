@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { monthRange, money, toast, levelOf } from './util.js';
+import { monthRange, money, levelOf } from './util.js';
 import { catMap } from './categories.js';
 
 export async function getBudgets() {
@@ -31,9 +31,9 @@ export async function monthUsage(date = new Date()) {
   return { from, to, spent, spentByCat, budgets, daysLeft, daysInMonth: end.getDate() };
 }
 
-// 記帳後檢查是否跨過 80% / 100% 門檻
+// 記帳後檢查是否跨過 80% / 100% 門檻；有跨過就回傳 { msg, level }，由呼叫端和「已記錄」合併顯示
 export async function checkBudgetAlert(tx, before) {
-  if (tx.type !== 'expense') return;
+  if (tx.type !== 'expense') return null;
   const after = await monthUsage();
   const cats = await catMap();
   const msgs = [];
@@ -46,7 +46,7 @@ export async function checkBudgetAlert(tx, before) {
   cross(before.spent, after.spent, after.budgets.total, '本月總預算');
   const cid = tx.categoryId;
   cross(before.spentByCat[cid] || 0, after.spentByCat[cid] || 0, after.budgets.byCat[cid], `「${cats[cid]?.name || cid}」預算`);
-  if (msgs.length) toast('⚠️ ' + msgs.join('，'), level);
+  return msgs.length ? { msg: '⚠️ ' + msgs.join('，'), level } : null;
 }
 
 export function barHtml(spent, limit) {

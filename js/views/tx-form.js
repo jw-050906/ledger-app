@@ -107,9 +107,9 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [] 
       sync();
       if (!(t.amount > 0)) return toast('請輸入金額');
       e.target.disabled = true;
-      await saveTx(t, { newPhotos: pending, removedPhotoIds: [...removed] });
+      const res = await saveTx(t, { newPhotos: pending, removedPhotoIds: [...removed] });
       done();
-      toast(isEdit ? '已更新' : `已記錄 ${money(t.amount)}`);
+      toastSaved(isEdit ? '已更新' : `已記錄 ${money(t.amount)}`, res);
       onSaved?.();
     };
     $('[data-act=quick]', box).onclick = () => { sync(); openQuickEditor({ ...t, label: t.note || t.store }); };
@@ -139,7 +139,13 @@ export async function saveTx(t, { newPhotos = [], removedPhotoIds = [], silentBu
     await db.put('transactions', saved);
   }
   if (rec.source !== 'recurring') await learn(rec);
-  if (before) await checkBudgetAlert(rec, before);
+  const alert = before ? await checkBudgetAlert(rec, before) : null;
   window.dispatchEvent(new Event('ledger:changed'));
-  return id;
+  return { id, alert };
+}
+
+// 「已記錄」與預算提醒合併成一則顯示，提醒才不會被後面的訊息蓋掉
+export function toastSaved(msg, res) {
+  if (res?.alert) toast(`${msg}。${res.alert.msg}`, res.alert.level);
+  else toast(msg);
 }
