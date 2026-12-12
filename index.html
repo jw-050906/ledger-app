@@ -3,10 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <!-- 內容安全政策：腳本只能來自本站、兩個固定版本的 CDN 檔案與 esm.sh（Claude SDK），
-       程式只能連線到本站與 Claude API。可大幅降低被注入惡意腳本或用 fetch 外送資料的風險，
-       但不是萬無一失：esm.sh 整個網域都被允許（SDK 會再載入許多子模組，無法逐一列出）。 -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js https://esm.sh; connect-src 'self' https://api.anthropic.com; img-src 'self' blob:; media-src 'none'; style-src 'self' 'unsafe-inline'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <!-- 內容安全政策：腳本只能來自本站與兩個固定版本的 CDN 檔案（Claude SDK 放在 js/vendor），
+       程式只能連線到本站與 Claude API。可大幅降低被注入惡意腳本或用 fetch 外送資料的風險。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js; connect-src 'self' https://api.anthropic.com; img-src 'self' blob:; media-src 'none'; style-src 'self' 'unsafe-inline'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="theme-color" content="#2f6f5e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">

@@ -10,9 +10,10 @@ export const AI_MODELS = [
 
 let sdkPromise;
 function loadSdk() {
-  // 固定版本：升級前先確認相容。載入失敗（例如離線）時不記住失敗結果，網路恢復後再按就能重試
-  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk@1.20.0')
-    .catch(e => { sdkPromise = null; throw Object.assign(new Error('連不上 AI 服務，請確認網路後再試'), { offline: true, cause: e }); });
+  // SDK 放在專案裡（js/vendor，來源與升級方式見該資料夾的 README.md），不從外部網站載入。
+  // 只在第一次使用 AI 辨識時才載入；失敗時不記住失敗結果，下次按就會重試
+  sdkPromise ||= import('./vendor/anthropic-sdk-1.20.0.mjs')
+    .catch(e => { sdkPromise = null; throw Object.assign(new Error('AI 元件載入失敗，請確認網路後再試'), { offline: true, cause: e }); });
   return sdkPromise;
 }
 
