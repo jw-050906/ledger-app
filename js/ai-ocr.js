@@ -31,6 +31,7 @@ export async function imageToBase64(file, maxSide = 1600) {
   canvas.width = Math.round(bmp.width * scale);
   canvas.height = Math.round(bmp.height * scale);
   canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close?.(); // 畫完就釋放，連續辨識多張時才不會一直佔著記憶體
   return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
 }
 

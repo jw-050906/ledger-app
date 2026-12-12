@@ -13,6 +13,8 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
   const t = { type: 'expense', amount: 0, categoryId: '', date: ymd(), note: '', store: '', items: [], ...tx };
   if (t.date == null) t.date = ymd();
   const isEdit = !!t.id;
+  // 編輯既有紀錄時，原本的分類可能已被刪除：保留原值（顯示為未分類），不偷偷換成別的分類
+  const origCat = isEdit ? { id: t.categoryId, type: t.type } : null;
   // 壞掉的照片（沒有影像資料）不顯示，避免整個編輯器打不開
   const existing = isEdit ? (await db.photosOf(t.id)).filter(p => p.blob) : [];
   const removed = new Set();
@@ -34,7 +36,10 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
     // 日期無效（例如 2026-02-31）時不偷偷換成今天，留空並請使用者自己選
     if (t.date && !isValidYmd(t.date)) t.date = '';
     const dateMsg = dateMsgText();
-    if (!cats.some(c => c.id === t.categoryId)) t.categoryId = cats[0].id;
+    const keepDeleted = !!origCat?.id && t.categoryId === origCat.id && t.type === origCat.type;
+    const catMissing = !cats.some(c => c.id === t.categoryId);
+    if (catMissing && !keepDeleted) t.categoryId = cats[0].id;
+    const catMsg = catMissing && keepDeleted ? '原本的分類已被刪除，這筆目前是「未分類」。可以選一個新分類，不選就維持原樣。' : '';
     const thumbs = [
       ...existing.filter(p => !removed.has(p.id)).map(p => ({ key: 'e' + p.id, blob: p.blob })),
       ...pending.map((b, i) => ({ key: 'p' + i, blob: b })),
@@ -54,7 +59,7 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
       <div class="field"><label>分類</label>
         <div class="cat-grid">${cats.map(c => `
           <button data-cat="${esc(c.id)}" class="${c.id === t.categoryId ? 'on' : ''}">${catIcon(c)}${esc(c.name)}</button>`).join('')}
-        </div></div>
+        </div>${catMsg ? `<p class="small txt-warn" id="f-cat-msg" style="margin:4px 0 0">⚠️ ${esc(catMsg)}</p>` : ''}</div>
       <div class="row">
         <div class="field grow"><label>日期</label><input id="f-date" type="date" value="${esc(t.date)}">
           <p class="small txt-warn" id="f-date-msg" style="margin:4px 0 0" ${dateMsg ? '' : 'hidden'}>${dateMsg ? `⚠️ ${esc(dateMsg)}` : ''}</p></div>
@@ -101,6 +106,8 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
     $$('[data-cat]', box).forEach(b => b.onclick = () => {
       t.categoryId = b.dataset.cat; catTouched = true;
       $$('[data-cat]', box).forEach(x => x.classList.toggle('on', x === b));
+      const catMsgEl = $('#f-cat-msg', box);
+      if (catMsgEl) catMsgEl.hidden = true; // 已選了新分類，不用再提示
     });
     $$('[data-view]', box).forEach(img => img.onclick = () => viewPhoto(img.dataset.view));
     $$('[data-rm]', box).forEach(b => b.onclick = () => {

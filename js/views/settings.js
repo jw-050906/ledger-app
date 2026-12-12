@@ -23,6 +23,7 @@ export async function renderSettings(root) {
       <h2>🤖 AI 照片辨識</h2>
       <p class="small muted">掃不到電子發票 QR Code 時（傳統發票、收據），可用 Claude 讀照片。需要你自己的
         Claude API 金鑰（到 console.anthropic.com 申請），每張照片會產生少量 API 費用。金鑰只存在這支手機，不會放進備份檔。</p>
+      <p class="small muted">按「AI 辨識」時，那張照片（縮小後、去除拍攝位置等資訊）會傳到 Anthropic 的 Claude API 進行辨識；其他照片與紀錄只存在這支手機，不會上傳。</p>
       <p class="small muted">建議在 Anthropic Console 為這把金鑰設定每月用量上限，萬一外洩損失也有限。不再使用時可以按「清除金鑰」。</p>
       <div class="field"><label>API 金鑰${apiKey ? `<span class="small muted">（已設定，結尾 ${esc(apiKey.slice(-4))}）</span>` : ''}</label>
         <input id="s-key" type="password" autocomplete="new-password" placeholder="${apiKey ? '留空表示沿用目前的金鑰' : 'sk-ant-...'}"></div>
@@ -194,8 +195,9 @@ export async function renderSettings(root) {
 
   $('#s-wipe', root).onclick = async () => {
     if (!confirm(`確定刪除全部 ${count} 筆紀錄？此動作無法復原，建議先匯出備份。`)) return;
-    await db.clear('transactions');
-    await db.clear('photos');
+    // 紀錄和照片在同一個 transaction 清除：要嘛都清掉，要嘛都不動，不會留下沒有紀錄的照片
+    try { await db.transact(['transactions', 'photos'], t => { t.objectStore('transactions').clear(); t.objectStore('photos').clear(); }); }
+    catch (err) { return toast(`清除失敗，資料沒有變動（${err?.message || err}）`, 'over'); }
     toast('已清除');
     window.dispatchEvent(new Event('ledger:changed'));
     renderSettings(root);
