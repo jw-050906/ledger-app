@@ -1,7 +1,7 @@
 // 共用的交易編輯／確認表單（彈出視窗）：編輯明細、確認 QR 或 AI 辨識結果都用這個
 import { db } from '../db.js';
 import { getCategories, catIcon } from '../categories.js';
-import { $, $$, esc, money, ymd, isValidYmd, toast, openModal, closeModal, setBackdropGuard } from '../util.js';
+import { $, $$, esc, money, ymd, isValidYmd, toast, openModal, closeModal, setBackdropGuard, roundMoney } from '../util.js';
 import { monthUsage, checkBudgetAlert } from '../budget-calc.js';
 import { compressPhotos, viewPhoto } from '../photos.js';
 import { learn, suggestCategory } from '../rules.js';
@@ -171,7 +171,7 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
 
 export async function saveTx(t, { newPhotos = [], removedPhotoIds = [], silentBudget = false } = {}) {
   const before = silentBudget ? null : await monthUsage();
-  const rec = { ...t, amount: Math.round(t.amount * 100) / 100 };
+  const rec = { ...t, amount: roundMoney(t.amount) };
   const id = await db.saveTxWithPhotos(rec, { newPhotos: newPhotos.filter(Boolean), removedPhotoIds });
   // 到這裡紀錄已經存好了。之後的學習分類、預算提醒只是附帶功能，
   // 失敗也不能讓畫面說「沒存進去」，否則使用者再按一次就會重複記帳

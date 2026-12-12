@@ -54,5 +54,26 @@ check('備份 30 天前、之後有變動：提醒', due({ lastBackup: NOW - 30 
 check('備份很久但之後沒變動：不提醒', !due({ lastBackup: NOW - 90 * D, unbackedSince: null }));
 check('稍後提醒期間不提醒', !due({ lastBackup: NOW - 90 * D, unbackedSince: NOW - D, snoozeUntil: NOW + D }));
 check('沒有紀錄不提醒', !due({ unbackedSince: NOW - 30 * D, txCount: 0 }));
+// 金額四捨五入（第 1 批）
+const { roundMoney, money, levelOf } = await import('./js/util.js');
+check('roundMoney(1.005) = 1.01', roundMoney(1.005) === 1.01, roundMoney(1.005));
+check('roundMoney(2.675) = 2.68', roundMoney(2.675) === 2.68, roundMoney(2.675));
+check('roundMoney(0.1+0.2) = 0.3', roundMoney(0.1 + 0.2) === 0.3, roundMoney(0.1 + 0.2));
+check('roundMoney(12.345) = 12.35', roundMoney(12.345) === 12.35, roundMoney(12.345));
+check('roundMoney 負數對稱', roundMoney(-1.005) === -1.01, roundMoney(-1.005));
+check('roundMoney 非數字回 0', roundMoney('abc') === 0 && roundMoney(undefined) === 0 && roundMoney(NaN) === 0);
+check('roundMoney 字串數字', roundMoney('99.999') === 100, roundMoney('99.999'));
+check('money 顯示 1.005', money(1.005) === '$1.01', money(1.005));
+const { txRecord } = await import('./js/db.js');
+check('txRecord 寫入時四捨五入', txRecord({ amount: 12.345, date: '2026-12-01', type: 'expense' }).amount === 12.35);
+const { budgetCross } = await import('./js/budget-calc.js');
+check('預算：266.4 / 333 到 80% 提醒', budgetCross(200, 266.4, 333) === 'warn', budgetCross(200, 266.4, 333));
+check('預算：浮點加總 0.1+0.2 到上限 0.3 不算超支', budgetCross(0.1, 0.1 + 0.2, 0.3) !== 'over', budgetCross(0.1, 0.1 + 0.2, 0.3));
+check('預算：剛好等於上限不算超支', budgetCross(900, 1000, 1000) !== 'over');
+check('預算：超過上限 0.01 算超支', budgetCross(900, 1000.01, 1000) === 'over');
+check('預算：本來就超過不重複提醒', budgetCross(1100, 1200, 1000) === null);
+check('預算：沒設預算不提醒', budgetCross(0, 999, 0) === null);
+check('顏色：266.4/333 為 warn', levelOf(266.4 / 333) === 'warn', 266.4 / 333);
+check('顏色：剛好 100% 不是 over', levelOf(1) === 'warn');
 document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
 </script></body></html>

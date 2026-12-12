@@ -1,4 +1,4 @@
-import { toast } from './util.js';
+import { toast, roundMoney } from './util.js';
 
 // 輕量 IndexedDB 包裝：交易、分類、預算、設定都存在手機本機
 const DB_NAME = 'ledger-db';
@@ -55,6 +55,7 @@ function open() {
 export function txRecord(tx) {
   const rec = { createdAt: Date.now(), source: 'manual', items: [], note: '', store: '', ...tx };
   if (!rec.invoiceNo) delete rec.invoiceNo; // 不讓空值進索引
+  if (rec.amount !== undefined) rec.amount = roundMoney(rec.amount); // 所有新紀錄（含固定收支、CSV 匯入）都只存到小數兩位
   return rec;
 }
 

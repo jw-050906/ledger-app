@@ -1,7 +1,7 @@
 // 常用項目、固定收支、分類習慣的管理介面
 import { db } from '../db.js';
 import { getCategories, catMap, catIcon } from '../categories.js';
-import { $, $$, esc, money, ymd, toast } from '../util.js';
+import { $, $$, esc, money, ymd, toast, roundMoney } from '../util.js';
 import { FREQS, nextDate, runRecurring, lastBefore } from '../recurring.js';
 import { listRules, deleteRule } from '../rules.js';
 
@@ -50,7 +50,7 @@ export async function openQuickEditor(item = {}, onDone) {
         <button class="btn primary grow" id="q-save">儲存</button>
       </div>
     `);
-    const sync = () => { q.label = $('#q-label', box).value.trim(); q.amount = Number($('#q-amt', box).value) || 0; };
+    const sync = () => { q.label = $('#q-label', box).value.trim(); q.amount = roundMoney($('#q-amt', box).value); };
     $$('[data-ty]', box).forEach(b => b.onclick = () => { sync(); q.type = b.dataset.ty; q.categoryId = ''; close(); draw(); });
     $$('[data-cat]', box).forEach(b => b.onclick = () => {
       q.categoryId = b.dataset.cat; $$('[data-cat]', box).forEach(x => x.classList.toggle('on', x === b));
@@ -106,7 +106,7 @@ export async function openRecurringEditor(item = {}, onDone) {
       </div>
     `);
     const sync = () => {
-      r.note = $('#r-note', box).value.trim(); r.amount = Number($('#r-amt', box).value) || 0;
+      r.note = $('#r-note', box).value.trim(); r.amount = roundMoney($('#r-amt', box).value);
       r.freq = $('#r-freq', box).value; r.startDate = $('#r-start', box).value || ymd();
       const a = $('#r-active', box); if (a) r.active = a.checked;
     };
