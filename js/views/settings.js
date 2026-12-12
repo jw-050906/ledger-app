@@ -4,6 +4,7 @@ import { $, $$, esc, toast, ymd, isValidYmd, openModal, closeModal } from '../ut
 import { AI_MODELS } from '../ai-ocr.js';
 import { FREQS } from '../recurring.js';
 import { manageSectionsHtml, bindManageSections } from './manage.js';
+import { APP_VERSION, checkForUpdate } from '../update.js';
 import { base64ToBlob } from '../photos.js';
 import { BACKUP_STORES, download, downloadFullBackup, markBackedUp, backupStatus, agoText, storagePersisted, requestPersistentStorage } from '../backup.js';
 
@@ -96,6 +97,7 @@ export async function renderSettings(root) {
       <button class="btn danger block" style="margin-top:10px" id="s-wipe">清除全部紀錄</button>
     </div>
     <p class="small muted" style="text-align:center">在 iPhone Safari 點「分享 → 加入主畫面」，就能像 App 一樣使用。</p>
+    <p class="small muted" style="text-align:center">版本 ${esc(APP_VERSION)}・<button class="linkish" id="s-update">檢查更新</button></p>
   `;
 
   bindManageSections(root, () => renderSettings(root));
@@ -140,6 +142,8 @@ export async function renderSettings(root) {
     window.dispatchEvent(new Event('ledger:changed'));
     renderSettings(root);
   };
+
+  $('#s-update', root).onclick = checkForUpdate;
 
   const persistBtn = $('#s-persist', root);
   if (persistBtn) persistBtn.onclick = async () => {

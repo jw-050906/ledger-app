@@ -1,4 +1,5 @@
 // 用 Claude 辨識發票／收據照片（API 金鑰只存在本機，直接由瀏覽器呼叫）
+import { updatePending } from './update.js';
 import { db } from './db.js';
 import { ymd } from './util.js';
 
@@ -13,7 +14,12 @@ function loadSdk() {
   // SDK 放在專案裡（js/vendor，來源與升級方式見該資料夾的 README.md），不從外部網站載入。
   // 只在第一次使用 AI 辨識時才載入；失敗時不記住失敗結果，下次按就會重試
   sdkPromise ||= import('./vendor/anthropic-sdk-1.20.0.mjs')
-    .catch(e => { sdkPromise = null; throw Object.assign(new Error('AI 元件載入失敗，請確認網路後再試'), { offline: true, cause: e }); });
+    .catch(e => {
+      sdkPromise = null;
+      // App 已經更新、舊畫面要的檔案可能已不在網站上，這時請使用者先更新
+      const msg = updatePending() ? 'App 已更新，請先按畫面上方的「立即更新」' : 'AI 元件載入失敗，請確認網路後再試';
+      throw Object.assign(new Error(msg), { offline: true, cause: e });
+    });
   return sdkPromise;
 }
 

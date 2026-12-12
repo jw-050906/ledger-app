@@ -8,6 +8,7 @@ import { renderStats } from './views/stats.js';
 import { renderBudget } from './views/budget.js';
 import { renderSettings } from './views/settings.js';
 import { requestPersistentStorage } from './backup.js';
+import { watchForUpdates } from './update.js';
 
 const ROUTES = {
   add: ['記帳', renderAdd],
@@ -80,9 +81,7 @@ $('.tabbar a[data-tab=list]').addEventListener('click', () => {
 });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeByBackdrop(); });
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
-}
+watchForUpdates();
 
 // 固定收支：開啟時、以及從背景回到 App 時，補記到期的項目
 async function catchUpRecurring() {
