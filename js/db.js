@@ -70,13 +70,43 @@ async function store(name, mode = 'readonly') {
   return db.transaction(name, mode).objectStore(name);
 }
 
+// 備份提醒用：記下「從什麼時候開始有還沒備份的變動」（設定 unbackedSince）。
+// 只看會被完整備份的資料；設定（金鑰、模型、提醒時間）本身的變動不算。
+// 每次都重新讀取（不快取），其他分頁做了備份也能正確重新計時。
+const BACKED_UP_STORES = new Set(['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos']);
+let lastWriteAt = 0; // 這個分頁最後一次寫入資料的時間（備份時用來判斷備份期間有沒有新變動）
+export const lastDataWriteAt = () => lastWriteAt;
+async function noteChange(names) {
+  if (!names.some(n => BACKED_UP_STORES.has(n))) return;
+  lastWriteAt = Date.now();
+  try {
+    if (await db.getSetting('unbackedSince') == null) await db.setSetting('unbackedSince', lastWriteAt);
+  } catch {} // 記不起來不影響這次寫入，下次寫入再試
+}
+
 export const db = {
   async all(name) { return wrap((await store(name)).getAll()); },
   async get(name, key) { return wrap((await store(name)).get(key)); },
-  async put(name, value) { return wrap((await store(name, 'readwrite')).put(value)); },
-  async del(name, key) { return wrap((await store(name, 'readwrite')).delete(key)); },
+  // silent：App 自己寫入的預設資料（例如第一次開啟時的預設分類），不算使用者的變動
+  async put(name, value, { silent = false } = {}) {
+    const r = await wrap((await store(name, 'readwrite')).put(value));
+    if (!silent) await noteChange([name]);
+    return r;
+  },
+  async del(name, key) { const r = await wrap((await store(name, 'readwrite')).delete(key)); await noteChange([name]); return r; },
   async count(name) { return wrap((await store(name)).count()); },
-  async clear(name) { return wrap((await store(name, 'readwrite')).clear()); },
+  // 在同一個唯讀 transaction 裡讀多個資料表，得到同一時間點的一致資料（備份用）
+  async snapshot(names) {
+    const idb = await open();
+    return new Promise((resolve, reject) => {
+      const t = idb.transaction(names, 'readonly');
+      const out = {};
+      for (const n of names) t.objectStore(n).getAll().onsuccess = e => { out[n] = e.target.result; };
+      t.oncomplete = () => resolve(out);
+      t.onabort = t.onerror = () => reject(t.error || new Error('讀取資料失敗'));
+    });
+  },
+  async clear(name) { const r = await wrap((await store(name, 'readwrite')).clear()); await noteChange([name]); return r; },
 
   // 交易：依日期區間查詢（含頭尾，YYYY-MM-DD）
   async txBetween(from, to) {
@@ -96,13 +126,15 @@ export const db = {
   // fn 把結果放進 out；transaction 完成時以 out resolve（fn 的回傳值不會被使用）。
   async transact(names, fn) {
     const idb = await open();
-    return new Promise((resolve, reject) => {
+    const result = await new Promise((resolve, reject) => {
       const t = idb.transaction(names, 'readwrite');
       const out = {};
       t.oncomplete = () => resolve(out);
       t.onabort = () => reject(t.error || new Error('資料庫寫入已取消'));
       try { fn(t, out); } catch (err) { try { t.abort(); } catch {} reject(err); }
     });
+    await noteChange(names);
+    return result;
   },
 
   async photosOf(txId) {

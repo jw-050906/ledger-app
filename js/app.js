@@ -7,6 +7,7 @@ import { renderList, resetListFilter } from './views/list.js';
 import { renderStats } from './views/stats.js';
 import { renderBudget } from './views/budget.js';
 import { renderSettings } from './views/settings.js';
+import { requestPersistentStorage } from './backup.js';
 
 const ROUTES = {
   add: ['記帳', renderAdd],
@@ -66,6 +67,8 @@ function showFatal(err) {
 }
 
 window.addEventListener('hashchange', () => route().catch(showFatal));
+// 有紀錄後，請瀏覽器不要在空間不足時自動清除資料（每次開啟 App 最多申請一次）
+window.addEventListener('ledger:changed', () => { requestPersistentStorage(); });
 window.addEventListener('ledger:changed', () => {
   renderStrip().catch(() => {});
   if (current() !== 'add') route().catch(showFatal);
@@ -93,6 +96,7 @@ try {
   // 固定收支補記失敗（例如空間不足）不能擋住整個 App，否則連刪資料騰空間都做不到
   try { await catchUpRecurring(); } catch (e) { console.warn(e); toast('固定收支補記失敗，下次開啟時會再試', 'warn'); }
   await route();
+  requestPersistentStorage();
 } catch (err) {
   showFatal(err);
 }

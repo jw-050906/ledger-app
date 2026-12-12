@@ -10,6 +10,7 @@
   --income: #2f7a4a;
   --ok: #3f8f5a;
   --warn: #d49a1c;
+  --warn-soft: #fff6df;
   --over: #c4553a;
   --radius: 14px;
   --tabbar-h: 64px;
@@ -26,6 +27,7 @@
     --primary-soft: #23352f;
     --expense: #ec8a70;
     --income: #7fcf96;
+    --warn-soft: #3a3020;
   }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -169,3 +171,6 @@ video.scanner { width: 100%; border-radius: 12px; background: #000; aspect-ratio
 .list-row:last-child { border-bottom: none; }
 .note-chips .chip { padding: 5px 11px; font-size: .82rem; }
 .chip.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+
+/* 備份提醒 */
+.backup-reminder { background: var(--warn-soft); border: 1px solid var(--warn); font-size: .92rem; }

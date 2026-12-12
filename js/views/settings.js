@@ -4,17 +4,8 @@ import { $, $$, esc, toast, ymd, isValidYmd, openModal, closeModal } from '../ut
 import { AI_MODELS } from '../ai-ocr.js';
 import { FREQS } from '../recurring.js';
 import { manageSectionsHtml, bindManageSections } from './manage.js';
-import { blobToBase64, base64ToBlob } from '../photos.js';
-
-const BACKUP_STORES = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick'];
-
-function download(blob, name) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
+import { base64ToBlob } from '../photos.js';
+import { BACKUP_STORES, download, downloadFullBackup, markBackedUp, backupStatus, agoText, storagePersisted, requestPersistentStorage } from '../backup.js';
 
 // 還原前檢查備份檔結構，有問題就丟出說明哪裡錯的錯誤
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -56,6 +47,8 @@ export async function renderSettings(root) {
   // 只要數量，不用把所有紀錄和照片讀進記憶體
   const count = await db.count('transactions');
   const photoN = await db.count('photos');
+  const { lastBackup } = await backupStatus();
+  const persisted = await storagePersisted();
 
   root.innerHTML = `
     <div class="card">
@@ -85,6 +78,11 @@ export async function renderSettings(root) {
     <div class="card">
       <h2>💾 資料備份</h2>
       <p class="small muted">目前共 ${count} 筆紀錄、${photoN} 張照片，全部存在這支手機的瀏覽器中。建議定期備份；清除瀏覽器資料會一併刪除。</p>
+      <p class="small" style="margin-top:6px">上次備份：${lastBackup ? `${esc(ymd(new Date(lastBackup)))}（${agoText(lastBackup)}）` : '<span class="txt-warn">還沒備份過</span>'}</p>
+      ${persisted === null ? '' : persisted
+        ? '<p class="small">儲存保護：已開啟（手機空間不足時，瀏覽器不會自動清除這些資料）</p>'
+        : `<p class="small">儲存保護：<span class="txt-warn">未開啟</span>，手機空間不足時資料可能被瀏覽器清除。
+             <button class="btn sm" id="s-persist">開啟</button></p>`}
       <p class="small" style="margin:8px 0 6px"><strong>完整備份</strong>（含照片、預算、常用、固定收支；不含 API 金鑰）</p>
       <div class="row">
         <button class="btn grow" id="s-backup">下載完整備份</button>
@@ -102,28 +100,10 @@ export async function renderSettings(root) {
 
   bindManageSections(root, () => renderSettings(root));
 
-  $('#s-backup', root).onclick = async () => {
-    toast('準備備份中…');
-    try {
-      const data = { app: 'ledger', version: 2, exportedAt: new Date().toISOString() };
-      for (const s of BACKUP_STORES) data[s] = await db.all(s);
-      // 照片一張一張轉成小段資料再接起來，不組成一個超大字串，照片很多時手機才不會記憶體不足
-      const parts = [JSON.stringify(data).slice(0, -1), ',"photos":['];
-      let n = 0, skipped = 0;
-      for (const p of await db.all('photos')) {
-        // 沒有影像資料或讀不出來的壞照片略過，不讓一張壞照片害整份備份失敗
-        let b64;
-        try { b64 = p.blob ? await blobToBase64(p.blob) : null; } catch { b64 = null; }
-        if (!b64) { skipped++; continue; }
-        const one = JSON.stringify({ ...p, blob: undefined, type: p.blob.type, data: b64 });
-        parts.push(new Blob([(n++ ? ',' : '') + one]));
-      }
-      parts.push(']}');
-      download(new Blob(parts, { type: 'application/json' }), `記帳完整備份-${ymd()}.json`);
-      if (skipped) toast(`備份完成，有 ${skipped} 張照片損壞無法備份，已略過`, 'warn');
-    } catch (err) {
-      toast(`備份失敗（${err?.message || err}）`, 'over');
-    }
+  const backupBtn = $('#s-backup', root);
+  backupBtn.onclick = async () => {
+    backupBtn.disabled = true;
+    try { if (await downloadFullBackup()) renderSettings(root); } finally { backupBtn.disabled = false; }
   };
 
   $('#s-restore', root).onchange = async e => {
@@ -155,8 +135,16 @@ export async function renderSettings(root) {
       return toast(`還原失敗，原本的資料沒有變動（${err.message || err.name}）`, 'over');
     }
     invalidateCategories();
+    await markBackedUp(); // 目前的資料就是這份備份的內容
     toast('已還原備份');
     window.dispatchEvent(new Event('ledger:changed'));
+    renderSettings(root);
+  };
+
+  const persistBtn = $('#s-persist', root);
+  if (persistBtn) persistBtn.onclick = async () => {
+    const ok = await requestPersistentStorage({ force: true });
+    toast(ok ? '已開啟儲存保護' : '瀏覽器沒有同意。把 App 加入主畫面、並常常使用，之後再試一次', ok ? undefined : 'warn');
     renderSettings(root);
   };
 

@@ -43,5 +43,16 @@ check('每月：2 月後回到 31 號', nextDate(m31, '2026-02-28') === '2026-03
 check('每月：跨年', nextDate({ freq: 'monthly', startDate: '2026-12-05' }, '2026-12-05') === '2027-01-05');
 check('每週', nextDate({ freq: 'weekly', startDate: '2026-12-01' }, '2026-12-01') === '2026-12-08');
 check('每年 2/29 遇平年用 2/28', nextDate({ freq: 'yearly', startDate: '2028-02-29' }, '2028-02-29') === '2029-02-28');
+// 備份提醒
+const { reminderDue } = await import('./js/backup.js');
+const D = 86400000, NOW = Date.UTC(2026, 11, 12);
+const due = o => reminderDue({ txCount: 5, now: NOW, ...o });
+check('從沒備份：變動 6 天不提醒', !due({ unbackedSince: NOW - 6 * D }));
+check('從沒備份：變動 7 天提醒', due({ unbackedSince: NOW - 7 * D }));
+check('備份 29 天前、之後有變動：不提醒', !due({ lastBackup: NOW - 29 * D, unbackedSince: NOW - D }));
+check('備份 30 天前、之後有變動：提醒', due({ lastBackup: NOW - 30 * D, unbackedSince: NOW - D }));
+check('備份很久但之後沒變動：不提醒', !due({ lastBackup: NOW - 90 * D, unbackedSince: null }));
+check('稍後提醒期間不提醒', !due({ lastBackup: NOW - 90 * D, unbackedSince: NOW - D, snoozeUntil: NOW + D }));
+check('沒有紀錄不提醒', !due({ unbackedSince: NOW - 30 * D, txCount: 0 }));
 document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
 </script></body></html>

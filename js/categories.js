@@ -46,7 +46,7 @@ export async function getCategories(type) {
   if (!cache) {
     let list = await db.all('categories');
     if (!list.length) {
-      for (const c of DEFAULT_CATEGORIES) await db.put('categories', c);
+      for (const c of DEFAULT_CATEGORIES) await db.put('categories', c, { silent: true });
       list = DEFAULT_CATEGORIES.slice();
     }
     cache = list.sort((a, b) => a.order - b.order);

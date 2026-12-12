@@ -6,6 +6,7 @@ import { db } from '../db.js';
 import { suggestCategory } from '../rules.js';
 import { compressPhotos } from '../photos.js';
 import { openQuickEditor } from './manage.js';
+import { backupStatus, downloadFullBackup, snoozeBackupReminder } from '../backup.js';
 
 const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), dateTouched: false, note: '', catTouched: false, photos: [] };
 let saving = false; // 正在存檔（放在模組層級，重新繪製畫面也不會被重設）
@@ -69,7 +70,15 @@ export async function renderAdd(root) {
   const quick = (await db.all('quick')).sort((a, b) => a.order - b.order);
   const allCats = Object.fromEntries((await getCategories()).map(c => [c.id, c]));
 
+  const backup = await backupStatus();
   root.innerHTML = `
+    ${backup.due ? `<div class="card backup-reminder" id="backup-reminder">
+      <p>💾 ${backup.lastBackup ? `上次備份是 ${backup.days} 天前，之後有新的變動。` : '你還沒備份過。'}紀錄只存在這支手機，換手機或清除瀏覽器資料就會消失。備份檔請存到雲端硬碟或電腦。</p>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary grow" id="br-now">立即備份</button>
+        <button class="btn grow" id="br-later">稍後提醒</button>
+      </div>
+    </div>` : ''}
     <div class="scan-actions">
       <button class="btn" id="btn-qr">📷 掃電子發票</button>
       <button class="btn" id="btn-ai">🤖 拍照 AI 辨識</button>
@@ -105,6 +114,19 @@ export async function renderAdd(root) {
 
   const amountEl = $('#amount', root);
   const refresh = () => { amountEl.textContent = state.expr || '0'; };
+
+  if (backup.due) {
+    const hide = () => $('#backup-reminder', root)?.remove();
+    const nowBtn = $('#br-now', root);
+    nowBtn.onclick = async () => {
+      nowBtn.disabled = true;
+      if (await downloadFullBackup()) hide(); else nowBtn.disabled = false;
+    };
+    $('#br-later', root).onclick = async () => {
+      try { await snoozeBackupReminder(); } catch {}
+      hide();
+    };
+  }
 
   $$('[data-type]', root).forEach(b => b.onclick = () => { state.type = b.dataset.type; renderAdd(root); });
   // 備註常用選項：依目前分類，先列你最常用的備註，再補內建建議
