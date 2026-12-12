@@ -1,0 +1,12 @@
+<!-- 主畫面圖示的原始檔。修改後用 macOS 內建的 sips 指令轉成 icon-512.png，再縮成 192 x 192 的 icon-192.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<rect width="512" height="512" fill="#1e2a44"/>
+<g fill="none" stroke-width="64" transform="rotate(-90 256 256)">
+<circle cx="256" cy="256" r="140" stroke="#EF9F27" stroke-dasharray="230 650"/>
+<circle cx="256" cy="256" r="140" stroke="#378ADD" stroke-dasharray="180 700" stroke-dashoffset="-240"/>
+<circle cx="256" cy="256" r="140" stroke="#1D9E75" stroke-dasharray="190 690" stroke-dashoffset="-430"/>
+<circle cx="256" cy="256" r="140" stroke="#D4537E" stroke-dasharray="240 640" stroke-dashoffset="-630"/>
+</g>
+<circle cx="256" cy="256" r="86" fill="#fff"/>
+<text x="256" y="292" text-anchor="middle" font-size="104" font-weight="700" fill="#1e2a44" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">$</text>
+</svg>
