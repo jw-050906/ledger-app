@@ -139,5 +139,60 @@ check('寫入失敗：會報錯', failed);
 check('寫入失敗：原本的紀錄不變', JSON.stringify(await db.all('transactions')) === beforeTx);
 check('寫入失敗：原本的分類習慣不變', (await db.all('rules')).length === 1 && (await db.get('rules', '全聯')) != null);
 await reset();
+// CSV 匯出匯入（第 3 批）
+const csv = await import('./js/csv.js');
+const CATS = [
+  { id: 'food', name: '餐飲', icon: '🍱', type: 'expense', order: 1 },
+  { id: 'c-dup', name: '餐飲', icon: '🍜', type: 'expense', order: 50 }, // 和 food 同名的自訂分類
+  { id: 'other', name: '其他', icon: '📦', type: 'expense', order: 99 },
+  { id: 'salary', name: '薪資', icon: '💰', type: 'income', order: 1 },
+  { id: 'income-other', name: '其他收入', icon: '💵', type: 'income', order: 99 },
+];
+const CM = Object.fromEntries(CATS.map(c => [c.id, c]));
+check('CSV 標題：新版', csv.detectFormat(csv.HEADER_V2) === 2);
+check('CSV 標題：舊版 9 欄', csv.detectFormat(csv.HEADER_V1) === 1);
+check('CSV 標題：Excel 多存的空欄不影響', csv.detectFormat([...csv.HEADER_V1, '', '']) === 1);
+check('CSV 標題：別的檔案不認', csv.detectFormat(['Date', 'Amount']) === null);
+const SRC = [
+  { date: '2026-12-01', type: 'expense', amount: 12.35, categoryId: 'c-dup', store: '店, "引號"\n換行', note: '=SUM(A1)', invoiceNo: 'AB12345678', source: 'qr',
+    items: [{ name: '牛奶; 大瓶', qty: 2, price: 30.5 }, { name: 'boxx@1', qty: 1, price: 10 }, { name: '折扣', qty: 1, price: -8 }, { name: '退貨', qty: -1, price: 20 }] },
+  { date: '2026-12-02', type: 'expense', amount: 60, categoryId: 'food', store: '', note: "'原本就有引號", source: 'manual', items: [] },
+  { date: '2026-12-02', type: 'expense', amount: 60, categoryId: 'food', store: '', note: "'原本就有引號", source: 'manual', items: [] }, // 同一天兩筆相同
+  { date: '2026-12-05', type: 'income', amount: 50000, categoryId: 'salary', store: '公司', note: '-獎金', source: 'recurring', items: [] },
+];
+const text = csv.buildCsv(SRC, CM);
+const plan = csv.planCsvImport(text, CATS, []);
+const pick = t => JSON.stringify([t.date, t.type, t.amount, t.categoryId, t.store, t.note, t.invoiceNo, t.items, t.source]);
+const sorted = [...SRC].sort((a, b) => a.date.localeCompare(b.date));
+check('CSV 來回：筆數相同、沒有錯誤', plan.toAdd.length === 4 && !plan.badRows.length && plan.format === 2, JSON.stringify(plan.badRows));
+check('CSV 來回：每個欄位完全一致（含品名有「; 」、負數、公式字元、引號、換行、同名分類）',
+  plan.toAdd.every((t, i) => pick(t) === pick(sorted[i])), plan.toAdd.map(pick).join(' / '));
+check('CSV 來回：同一個檔案再匯入全部略過', csv.planCsvImport(text, CATS, plan.toAdd).dupCount === 4);
+check('CSV 來回：同一天兩筆相同的紀錄都保留', plan.toAdd.filter(t => t.date === '2026-12-02').length === 2);
+// 舊版 9 欄 CSV
+const oldCsv = '﻿' + [csv.HEADER_V1, ['2026-11-03', '支出', '其他', '120', '全聯', '雜貨', '', '衛生紙x1@100; 折扣x1@-20', 'manual'],
+  ['2026/11/4', '收入', '薪資', '1,234', '', '', '', '', '']].map(r => r.map(c => `"${c}"`).join(',')).join('\r\n');
+const po = csv.planCsvImport(oldCsv, CATS, []);
+check('舊版 CSV：照樣能匯入', po.format === 1 && po.toAdd.length === 2 && !po.badRows.length, JSON.stringify(po.badRows));
+check('舊版 CSV：品項（含負數單價）讀得出來', JSON.stringify(po.toAdd[0].items) === JSON.stringify([{ name: '衛生紙', qty: 1, price: 100 }, { name: '折扣', qty: 1, price: -20 }]), JSON.stringify(po.toAdd[0].items));
+check('舊版 CSV：日期與金額格式整理', po.toAdd[1].date === '2026-11-04' && po.toAdd[1].amount === 1234 && po.toAdd[1].categoryId === 'salary');
+const lostCsv = [csv.HEADER_V1, ['2026-11-03', '支出', '其他', '120', '', '', '', '好東西; 衛生紙x1@100', '']].map(r => r.join(',')).join('\n');
+const pl3 = csv.planCsvImport(lostCsv, CATS, []);
+check('舊版 CSV：讀不出來的品項會被記下來提示', pl3.itemLostRows.join() === '2' && pl3.toAdd[0].items.length === 1);
+// Big5（Excel 另存）
+const big5 = new Uint8Array([164,233,180,193,44,195,254,171,172,44,164,192,195,254,44,170,247,195,66,44,169,177,174,97,44,179,198,181,249,44,181,111,178,188,184,185,189,88,44,171,126,182,181,44,168,211,183,189,13,10,50,48,50,54,45,49,50,45,48,49,44,166,172,164,74,44,193,126,184,234,44,53,48,48,48,48,44,164,189,165,113,44,164,81,164,71,164,235,44,44,44,109,97,110,117,97,108,13,10,50,48,50,54,47,49,50,47,51,44,164,228,165,88,44,192,92,182,188,44,56,53,44,165,254,174,97,44,166,173,192,92,44,44,44,109,97,110,117,97,108,13,10]);
+const pb = csv.planCsvImport(csv.decodeCsvBytes(big5), CATS, []);
+check('Big5 CSV：解碼後類型、分類、店家正確', pb.toAdd.length === 2 && pb.toAdd[0].type === 'income' && pb.toAdd[0].categoryId === 'salary'
+  && pb.toAdd[1].store === '全家' && pb.toAdd[1].date === '2026-12-03', JSON.stringify(pb.toAdd.map(t => [t.type, t.categoryId, t.store, t.date])));
+check('UTF-8 CSV：解碼與 BOM', csv.decodeCsvBytes(new TextEncoder().encode('﻿日期')) === '日期');
+// 格式錯誤
+let hdrErr = ''; try { csv.planCsvImport('Date,Amount\n2026-01-01,100', CATS, []); } catch (e) { hdrErr = e.message; }
+check('CSV：標題對不上整份拒絕', hdrErr.includes('第一列'), hdrErr);
+const badCsv = [csv.HEADER_V2, ['2026-12-01', '支岀', '餐飲', '10', '', '', '', '', '', ''], ['2026-02-30', '支出', '餐飲', '10', '', '', '', '', '', ''],
+  ['2026-12-01', '支出', '餐飲', '0', '', '', '', '', '', ''], ['2026-12-01', '支出', '餐飲', '10', '', '', '', '[壞掉', '', 'food']].map(r => r.join(',')).join('\n');
+const pbad = csv.planCsvImport(badCsv, CATS, []);
+check('CSV：類型打錯、日期不存在、金額 0、品項壞掉都列為格式錯誤', pbad.toAdd.length === 0
+  && pbad.badRows.map(b => b.line + b.reason).join('|') === '2類型不是「支出」或「收入」|3日期錯誤|4金額錯誤|5品項格式錯誤', JSON.stringify(pbad.badRows));
+check('CSV：分類代碼不存在時改用名稱', csv.planCsvImport([csv.HEADER_V2, ['2026-12-01', '支出', '其他', '10', '', '', '', '', '', 'gone']].map(r => r.join(',')).join('\n'), CATS, []).toAdd[0].categoryId === 'other');
 document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
 </script></body></html>

@@ -1,10 +1,11 @@
-import { db, txRecord } from '../db.js';
+import { db } from '../db.js';
 import { getCategories, invalidateCategories, catMap, catIcon } from '../categories.js';
-import { $, $$, esc, toast, ymd, isValidYmd, openModal, closeModal } from '../util.js';
+import { $, $$, esc, toast, ymd, openModal, closeModal } from '../util.js';
 import { AI_MODELS } from '../ai-ocr.js';
 import { manageSectionsHtml, bindManageSections } from './manage.js';
 import { APP_VERSION, checkForUpdate } from '../update.js';
 import { planRestore, applyRestore, STORE_NAMES } from '../restore.js';
+import { buildCsv, planCsvImport, decodeCsvBytes } from '../csv.js';
 import { download, downloadFullBackup, markBackedUp, backupStatus, agoText, storagePersisted, requestPersistentStorage } from '../backup.js';
 
 export async function renderSettings(root) {
@@ -160,41 +161,27 @@ export async function renderSettings(root) {
   $$('[data-cat]', root).forEach(b => b.onclick = () => editCat(cats.find(c => c.id === b.dataset.cat)));
 
   $('#s-export', root).onclick = async () => {
-    const cm = await catMap();
-    const txs = (await db.all('transactions')).sort((a, b) => a.date.localeCompare(b.date));
-    // 文字欄位若以 = + - @ 或 Tab/換行開頭，Excel 會當成公式執行，所以前面加 ' 讓它保持文字（數字欄位不受影響）
-    const q = v => {
-      let s = String(v ?? '');
-      // 原本就以 ' 開頭的也加，匯入時才能分辨並完整還原
-      if (typeof v !== 'number' && /^[=+\-@\t\r']/.test(s)) s = "'" + s;
-      return `"${s.replace(/"/g, '""')}"`;
-    };
-    const rows = [['日期', '類型', '分類', '金額', '店家', '備註', '發票號碼', '品項', '來源']];
-    for (const t of txs) rows.push([t.date, t.type === 'expense' ? '支出' : '收入', cm[t.categoryId]?.name || t.categoryId,
-      t.amount, t.store, t.note, t.invoiceNo, (t.items || []).map(i => `${i.name}x${i.qty}@${i.price}`).join('; '), t.source]);
-    const csv = '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    a.download = `記帳備份-${ymd()}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const csv = buildCsv(await db.all('transactions'), await catMap());
+    // 和完整備份用同一個下載方式（iOS 要等使用者確認下載，網址要留久一點）
+    download(new Blob([csv], { type: 'text/csv' }), `記帳備份-${ymd()}.csv`);
   };
 
   $('#s-import', root).onchange = async e => {
     const f = e.target.files[0];
     e.target.value = ''; // 之後可以再選同一個檔案
     if (!f) return;
-    let toAdd, badRows, dupCount;
+    let plan;
     try {
-      ({ toAdd, badRows, dupCount } = await planCsvImport(f));
+      plan = planCsvImport(decodeCsvBytes(await f.arrayBuffer()), await getCategories(), await db.all('transactions'));
     } catch (err) {
-      return toast(`無法讀取這個 CSV（${err.message || err.name}）`, 'over');
+      return alert(`無法匯入這個 CSV，沒有寫入任何紀錄。\n\n${err.message || err.name}`);
     }
-    const badNote = badRows.length ? `\n格式錯誤略過 ${badRows.length} 筆（第 ${badRows.slice(0, 10).join('、')}${badRows.length > 10 ? '…' : ''} 列）` : '';
+    const { toAdd, badRows, dupCount, itemLostRows } = plan;
+    const badNote = badRows.length ? `\n格式錯誤略過 ${badRows.length} 筆：\n${badRows.slice(0, 5).map(b => `　第 ${b.line} 列：${b.reason}`).join('\n')}${badRows.length > 5 ? '\n　…' : ''}` : '';
     const dupNote = dupCount ? `\n已存在而略過 ${dupCount} 筆` : '';
+    const lostNote = itemLostRows.length ? `\n有 ${itemLostRows.length} 筆的部分品項讀不出來，會只匯入讀得出來的品項（第 ${itemLostRows.slice(0, 10).join('、')}${itemLostRows.length > 10 ? '…' : ''} 列）` : '';
     if (!toAdd.length) return alert(`沒有可匯入的紀錄。${dupNote}${badNote}`);
-    const summary = `可匯入 ${toAdd.length} 筆${dupNote}${badNote}`;
-    if (!confirm(`${summary}\n\n要匯入嗎？`)) return;
+    if (!confirm(`可匯入 ${toAdd.length} 筆${dupNote}${lostNote}${badNote}\n\n要匯入嗎？`)) return;
     try {
       await db.transact(['transactions'], t => { for (const tx of toAdd) t.objectStore('transactions').add(tx); });
     } catch (err) {
@@ -213,60 +200,4 @@ export async function renderSettings(root) {
     window.dispatchEvent(new Event('ledger:changed'));
     renderSettings(root);
   };
-}
-
-// 讀 CSV，整理出要匯入的紀錄、重複筆數與格式錯誤的列號（不寫入資料庫）
-async function planCsvImport(file) {
-  const rows = parseCsv((await file.text()).replace(/^\uFEFF/, ''));
-  const cm = await catMap();
-  const byName = Object.fromEntries(Object.values(cm).map(c => [c.name + '|' + c.type, c.id]));
-  // 去重用「出現次數」比較：資料庫已有 2 筆相同的，檔案裡第 3 筆才匯入。
-  // 這樣同一個檔案匯兩次會全部略過，但同一天合法的兩筆相同紀錄（例如兩次早餐）都會保留
-  const key = t => t.invoiceNo ? 'inv|' + t.invoiceNo
-    : ['sig', t.date, t.type, Number(t.amount), t.categoryId || '', t.store || '', t.note || ''].join('|');
-  const have = new Map();
-  for (const t of await db.all('transactions')) have.set(key(t), (have.get(key(t)) || 0) + 1);
-  const inFile = new Map();
-  const unquote = s => (s || '').replace(/^'(?=[=+\-@\t\r'])/, ''); // 還原匯出時為防公式加上的 '
-  const toAdd = [], badRows = [];
-  let dupCount = 0;
-  rows.slice(1).forEach((r, i) => {
-    if (!r.some(c => c && c.trim())) return; // 空白列
-    const [dateR, typeL, catR, amountStr, storeR, noteR, invR, itemsR, sourceR] = r.map(unquote);
-    // Excel 另存時常把日期改成 2026/1/5，統一成 2026-01-05
-    const dm = String(dateR || '').trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-    const date = dm ? `${dm[1]}-${dm[2].padStart(2, '0')}-${dm[3].padStart(2, '0')}` : '';
-    const amount = Number(String(amountStr || '').replace(/[,\s$＄]/g, ''));
-    if (!isValidYmd(date) || !Number.isFinite(amount) || !(amount > 0)) { badRows.push(i + 2); return; }
-    const type = typeL === '收入' ? 'income' : 'expense';
-    const items = (itemsR || '').split('; ').filter(Boolean).map(s => {
-      const m = s.match(/^(.*)x([\d.]+)@([\d.-]+)$/);
-      return m ? { name: m[1], qty: Number(m[2]), price: Number(m[3]) } : null;
-    }).filter(Boolean);
-    const tx = txRecord({ date, type, amount, categoryId: byName[(catR || '').trim() + '|' + type] || (type === 'income' ? 'income-other' : 'other'),
-      store: storeR || '', note: noteR || '', invoiceNo: (invR || '').trim() || undefined, items, source: (sourceR || '').trim() || 'manual' });
-    const k = key(tx), nth = (inFile.get(k) || 0) + 1;
-    inFile.set(k, nth);
-    if (nth <= (have.get(k) || 0)) { dupCount++; return; }
-    toAdd.push(tx);
-  });
-  return { toAdd, badRows, dupCount };
-}
-
-function parseCsv(text) {
-  const rows = []; let row = []; let cur = ''; let inQ = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQ) {
-      if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else inQ = false; }
-      else cur += ch;
-    } else if (ch === '"') inQ = true;
-    else if (ch === ',') { row.push(cur); cur = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(cur); rows.push(row); row = []; cur = '';
-    } else cur += ch;
-  }
-  if (cur || row.length) { row.push(cur); rows.push(row); }
-  return rows;
 }

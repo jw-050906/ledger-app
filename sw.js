@@ -7,7 +7,7 @@ const SHELL = [
   './js/app.js', './js/db.js', './js/util.js', './js/categories.js', './js/budget-calc.js',
   './js/invoice-qr.js', './js/ai-ocr.js', './js/photos.js', './js/rules.js', './js/recurring.js',
   './js/views/add.js', './js/views/list.js', './js/views/stats.js', './js/views/budget.js',
-  './js/backup.js', './js/restore.js', './js/update.js', './js/views/settings.js', './js/views/scan.js', './js/views/tx-form.js', './js/views/manage.js',
+  './js/backup.js', './js/restore.js', './js/csv.js', './js/update.js', './js/views/settings.js', './js/views/scan.js', './js/views/tx-form.js', './js/views/manage.js',
   './js/vendor/anthropic-sdk-1.20.0.mjs',
   './icons/icon-192.png', './icons/icon-512.png',
   'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js',
