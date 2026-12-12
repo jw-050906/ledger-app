@@ -25,16 +25,37 @@ function decodeName(name, encoding) {
   } catch { return name; }
 }
 
+// 數量、單價要是真的數字（空字串、空白不算，Number('') 會變成 0）
+const NUM_RE = /^-?\d+(\.\d+)?$/;
+
+// 解析「品名:數量:單價」的清單。只要有一組格式不對（例如品名裡有 ":" 造成整串錯位），
+// 這個 QR 的品項就整組不採用（broken: true），避免把錯位的數字當成品項記下去。
 function parseItems(fields, encoding) {
+  const f = fields.slice();
+  while (f.length && !f[f.length - 1].trim()) f.pop(); // 結尾多一個 ":" 不算錯
+  if (!f.length) return { items: [], broken: false };
+  if (f.length % 3) return { items: [], broken: true };
   const items = [];
-  for (let i = 0; i + 2 < fields.length; i += 3) {
-    const name = decodeName(fields[i].trim(), encoding);
-    const qty = Number(fields[i + 1]);
-    const price = Number(fields[i + 2]);
-    if (!name || Number.isNaN(qty) || Number.isNaN(price)) continue;
-    items.push({ name, qty, price });
+  for (let i = 0; i < f.length; i += 3) {
+    const name = decodeName(f[i].trim(), encoding);
+    const q = f[i + 1].trim(), p = f[i + 2].trim();
+    if (!name || !NUM_RE.test(q) || !NUM_RE.test(p)) return { items: [], broken: true };
+    items.push({ name, qty: Number(q), price: Number(p) });
   }
-  return items;
+  return { items, broken: false };
+}
+
+// 統一發票每兩個月一期，同一個號碼可能在不同期再出現。回傳「年-期」（期：1–6），日期不正確回傳 null
+export function invoicePeriod(date) {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(date || '');
+  const mon = m && Number(m[2]);
+  if (!m || mon < 1 || mon > 12) return null;
+  return `${m[1]}-${Math.floor((mon - 1) / 2) + 1}`;
+}
+// 兩張發票的日期是否在同一期；任一個日期不正確時無法判斷，當成同一期（寧可多問一次）
+export function samePeriod(a, b) {
+  const pa = invoicePeriod(a), pb = invoicePeriod(b);
+  return !pa || !pb || pa === pb;
 }
 
 export function parseInvoiceQr(left, right = '') {
@@ -52,14 +73,23 @@ export function parseInvoiceQr(left, right = '') {
   const itemsInQr = Number(rest[2]) || 0;
   const totalItems = Number(rest[3]) || 0;
   const encoding = (rest[4] || '1').trim();
-  let items = parseItems(rest.slice(5), encoding);
+  const leftParsed = parseItems(rest.slice(5), encoding);
+  let items = leftParsed.items;
+  let itemsBroken = leftParsed.broken;
+  // 右側 QR 沒辦法確認是不是同一張發票，只能檢查品項數：
+  // 合併後超過左側寫的總品項數（或總品項數不明）就不採用右側的品項
+  let rightRejected = false;
   if (right && isRightQr(right)) {
-    items = items.concat(parseItems(right.slice(2).split(':'), encoding));
+    const r = parseItems(right.slice(2).split(':'), encoding);
+    if (r.broken) itemsBroken = true;
+    else if (!(totalItems > 0) || items.length + r.items.length > totalItems) rightRejected = r.items.length > 0;
+    else items = items.concat(r.items);
   }
   return {
     invoiceNo, date, total, salesAmount,
     buyerId: buyerId === '00000000' ? '' : buyerId,
     sellerId, items, itemsInQr, totalItems,
     needsRight: totalItems > itemsInQr && !right,
+    itemsBroken, rightRejected,
   };
 }

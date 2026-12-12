@@ -8,6 +8,7 @@
 // 匯入時依標題列判斷是哪一版；兩版都能匯入，標題列對不上就整份拒絕。
 import { txRecord } from './db.js';
 import { isValidYmd } from './util.js';
+import { invoicePeriod } from './invoice-qr.js';
 
 export const HEADER_V1 = ['日期', '類型', '分類', '金額', '店家', '備註', '發票號碼', '品項', '來源'];
 export const HEADER_V2 = [...HEADER_V1, '分類代碼'];
@@ -93,8 +94,9 @@ function parseItemsV2(s) {
   return null;
 }
 
-// 重複判斷用的 key：有發票號碼看號碼，沒有就看日期、類型、金額、分類、店家、備註
-export const dupKey = t => t.invoiceNo ? 'inv|' + t.invoiceNo
+// 重複判斷用的 key：有發票號碼看「號碼＋同一期」（號碼在不同期可能重複出現），
+// 沒有就看日期、類型、金額、分類、店家、備註
+export const dupKey = t => t.invoiceNo ? `inv|${t.invoiceNo}|${invoicePeriod(t.date) || t.date}`
   : ['sig', t.date, t.type, Number(t.amount), t.categoryId || '', t.store || '', t.note || ''].join('|');
 
 // text：已解碼的 CSV 文字；cats：分類陣列；existing：資料庫現有的紀錄。

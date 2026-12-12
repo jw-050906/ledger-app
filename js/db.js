@@ -114,9 +114,10 @@ export const db = {
     const s = await store('transactions');
     return wrap(s.index('date').getAll(IDBKeyRange.bound(from, to)));
   },
-  async txByInvoice(no) {
+  // 同一個發票號碼的所有紀錄（號碼在不同期可能重複出現，所以不能只取一筆）
+  async txsByInvoice(no) {
     const s = await store('transactions');
-    return wrap(s.index('invoiceNo').get(no));
+    return wrap(s.index('invoiceNo').getAll(no));
   },
   async addTx(tx) {
     return this.put('transactions', txRecord(tx));

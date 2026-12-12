@@ -194,5 +194,42 @@ const pbad = csv.planCsvImport(badCsv, CATS, []);
 check('CSV：類型打錯、日期不存在、金額 0、品項壞掉都列為格式錯誤', pbad.toAdd.length === 0
   && pbad.badRows.map(b => b.line + b.reason).join('|') === '2類型不是「支出」或「收入」|3日期錯誤|4金額錯誤|5品項格式錯誤', JSON.stringify(pbad.badRows));
 check('CSV：分類代碼不存在時改用名稱', csv.planCsvImport([csv.HEADER_V2, ['2026-12-01', '支出', '其他', '10', '', '', '', '', '', 'gone']].map(r => r.join(',')).join('\n'), CATS, []).toAdd[0].categoryId === 'other');
+// 發票 QR（第 4 批）
+const { invoicePeriod, samePeriod } = await import('./js/invoice-qr.js');
+check('發票期別：1 月、2 月同一期', invoicePeriod('2026-01-15') === '2026-1' && invoicePeriod('2026-02-28') === '2026-1');
+check('發票期別：3 月是下一期、12 月是第 6 期', invoicePeriod('2026-03-01') === '2026-2' && invoicePeriod('2026-12-31') === '2026-6');
+check('發票期別：日期不正確回傳 null', invoicePeriod('2026-13-01') === null && invoicePeriod('') === null);
+check('同一期：同年同期', samePeriod('2026-05-02', '2026-06-30'));
+check('同一期：相鄰兩期不算', !samePeriod('2026-04-30', '2026-05-01'));
+check('同一期：去年同期不算', !samePeriod('2025-05-10', '2026-05-10'));
+check('同一期：日期無效時當成同一期（寧可多問）', samePeriod('2026-13-01', '2026-05-10'));
+const head = left.slice(0, 77); // 品項前的固定欄位（總計 154）
+const q1 = parseInvoiceQr(head + ':**********:2:2:1:蘋果:a:b:24');
+check('QR 品項：數量不是數字整組不採用', q1.items.length === 0 && q1.itemsBroken, JSON.stringify(q1.items));
+const q2 = parseInvoiceQr(head + ':**********:2:2:1:A:B 套餐:1:100:可樂:1:30');
+check('QR 品項：品名有「:」造成錯位時整組不採用', q2.items.length === 0 && q2.itemsBroken, JSON.stringify(q2.items));
+const q3 = parseInvoiceQr(head + ':**********:1:1:1:蘋果::24');
+check('QR 品項：數量空白不當成 0', q3.items.length === 0 && q3.itemsBroken, JSON.stringify(q3.items));
+const q4 = parseInvoiceQr(head + ':**********:1:1:1:蘋果:1:24:');
+check('QR 品項：結尾多一個「:」不算錯', q4.items.length === 1 && !q4.itemsBroken, JSON.stringify(q4.items));
+const q5 = parseInvoiceQr(head + ':**********:1:1:1:蘋果:1:-5.5');
+check('QR 品項：負數與小數單價', q5.items[0]?.price === -5.5 && !q5.itemsBroken);
+const q6 = parseInvoiceQr(head + ':**********:2:2:1:蘋果:1:24:梨:1:30', '**別張發票的品項:1:99');
+check('右側 QR：品項數超過總數時不採用', q6.rightRejected && q6.items.length === 2, JSON.stringify(q6.items));
+const q7 = parseInvoiceQr(head + ':**********:1:0:1:蘋果:1:24', '**梨:1:30');
+check('右側 QR：總品項數不明時不採用', q7.rightRejected && q7.items.length === 1);
+const q8 = parseInvoiceQr(left, '**牛奶:a:25');
+check('右側 QR：格式異常時標記、保留左側品項', q8.itemsBroken && q8.items.length === 2 && !q8.rightRejected, JSON.stringify(q8.items));
+check('右側 QR：數量相符照常合併', !inv.rightRejected && !inv.itemsBroken && inv.items.length === 3);
+// CSV 去重：同號碼不同期要匯入、同一期略過
+const invRow = (date, no) => [date, '支出', '其他', '100', '', '', no, '', 'qr', 'other'];
+const invCsv = [csv.HEADER_V2, invRow('2026-05-10', 'AB12345678'), invRow('2026-07-10', 'AB12345678'), invRow('2026-06-20', 'CD11112222')].map(r => r.join(',')).join('\n');
+const pInv = csv.planCsvImport(invCsv, CATS, [{ date: '2026-05-01', type: 'expense', amount: 50, invoiceNo: 'AB12345678' }, { date: '2025-06-20', type: 'expense', amount: 50, invoiceNo: 'CD11112222' }]);
+check('CSV 去重：同號碼同一期略過、不同期與去年同號碼都匯入', pInv.dupCount === 1 && pInv.toAdd.map(t => t.date).join() === '2026-07-10,2026-06-20', JSON.stringify(pInv.toAdd.map(t => t.date)));
+// 資料庫：同號碼多筆都查得到
+await db.put('transactions', goodTx(1, { invoiceNo: 'ZZ00000001', date: '2025-05-01' }));
+await db.put('transactions', goodTx(2, { invoiceNo: 'ZZ00000001', date: '2026-05-01' }));
+check('資料庫：同一個發票號碼的紀錄全部查得到', (await db.txsByInvoice('ZZ00000001')).length === 2);
+await reset();
 document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
 </script></body></html>

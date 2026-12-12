@@ -2,12 +2,17 @@ import { db } from '../db.js';
 import { getCategories } from '../categories.js';
 import { suggestCategory } from '../rules.js';
 import { $, esc, money, ymd, isValidYmd, toast, openModal, closeModal } from '../util.js';
-import { parseInvoiceQr, isLeftQr, isRightQr, decodeQrBytes } from '../invoice-qr.js';
+import { parseInvoiceQr, isLeftQr, isRightQr, decodeQrBytes, samePeriod } from '../invoice-qr.js';
 import { recognizeReceipt } from '../ai-ocr.js';
 import { openTxEditor } from './tx-form.js';
 
 // 讀到左側 QR 後，等右側 QR 的時間；超過就只用左側的品項記帳
 const RIGHT_QR_WAIT_MS = 5000;
+
+// 同一期已經記過這個發票號碼的紀錄（號碼在不同期可能重複出現，不同期不算重複）
+async function invoiceDup(no, date) {
+  return (await db.txsByInvoice(no)).find(t => samePeriod(t.date, date)) || null;
+}
 
 let stream = null;
 let rafId = 0;
@@ -35,17 +40,23 @@ async function finishInvoice(left, right) {
   try { inv = parseInvoiceQr(left, right); }
   catch (e) { closeModal(); return toast(e.message); }
 
-  const dup = await db.txByInvoice(inv.invoiceNo);
-  if (dup) {
+  const dup = await invoiceDup(inv.invoiceNo, inv.date);
+  // 重複時讓使用者決定（例如真的買了兩次、或號碼剛好重複），不直接擋下
+  if (dup && !confirm(`發票 ${inv.invoiceNo} 已在 ${dup.date} 記過 ${money(dup.amount)}。\n仍要記這一筆嗎？`)) {
     closeModal();
-    return toast(`發票 ${inv.invoiceNo} 已記過了（${dup.date} ${money(dup.amount)}）`, 'warn');
+    return toast('已取消，沒有重複記帳');
   }
   const categoryId = await suggestCategory({ items: inv.items }) || 'other';
   closeModal();
+  const notes = [
+    inv.needsRight && '部分品項在右側 QR 未讀取',
+    inv.rightRejected && '右側 QR 的品項數和這張發票不符，沒有加入',
+    inv.itemsBroken && '有品項格式異常，沒有加入',
+  ].filter(Boolean);
   openTxEditor({
     type: 'expense', amount: inv.total, date: inv.date, categoryId,
     items: inv.items, invoiceNo: inv.invoiceNo, source: 'qr',
-    note: inv.needsRight ? '（部分品項在右側 QR 未讀取）' : '',
+    note: notes.length ? `（${notes.join('；')}）` : '',
   }, { title: '確認電子發票', rawDate: inv.date });
 }
 
@@ -94,8 +105,11 @@ export async function startQrScan() {
       $('#sc-skip', box).classList.remove('hidden');
       waitTimer = setTimeout(finish, RIGHT_QR_WAIT_MS);
     } else if (isRightQr(text) && !right) {
+      // 右側 QR 只在讀到左側之後才接受，避免接到別張發票的右側
+      if (!left) { msg.innerHTML = '這是<strong>右側</strong> QR Code，請先對準發票<strong>左側</strong>的 QR Code'; return false; }
       right = text;
-      if (left) { finish(); return true; }
+      finish();
+      return true;
     }
     return false;
   };
@@ -111,6 +125,7 @@ export async function startQrScan() {
       bmp.close?.();
     } catch { return toast('無法讀取這張照片，可改用 AI 辨識'); }
     if (!text || !(isLeftQr(text) || isRightQr(text))) return toast('照片中找不到電子發票 QR Code，可改用 AI 辨識');
+    if (isRightQr(text) && !left) return toast('這是發票右側的 QR Code，請先掃左側或選左側的照片');
     // 相簿照片只有左側 QR 時直接記帳（不再等右側），finish 保證只開一次確認視窗
     if (!handle(text) && left) finish();
   };
@@ -162,7 +177,10 @@ export function startPhotoAi() {
       const invoiceNo = String(r.invoice_no || '').normalize('NFKC').toUpperCase().replace(/[\s-]/g, '');
       r.invoice_no = /^[A-Z]{2}\d{8}$/.test(invoiceNo) ? invoiceNo : '';
       if (r.invoice_no) {
-        const dup = await db.txByInvoice(r.invoice_no);
+        // 比對同一期的紀錄。沒讀到日期時會記成今天，就用今天判斷；
+        // 讀到但無效時無法判斷期別，同號碼的紀錄都當成可能重複（寧可多問一次）
+        const aiDate = String(r.date || '').trim();
+        const dup = await invoiceDup(r.invoice_no, aiDate || ymd());
         // AI 可能讀錯號碼，所以重複時讓使用者決定，不直接擋下；
         // 仍要記的話就不帶這個號碼，避免兩筆共用同一號碼，影響之後的重複檢查
         if (dup) {
