@@ -2,44 +2,10 @@ import { db, txRecord } from '../db.js';
 import { getCategories, invalidateCategories, catMap, catIcon } from '../categories.js';
 import { $, $$, esc, toast, ymd, isValidYmd, openModal, closeModal } from '../util.js';
 import { AI_MODELS } from '../ai-ocr.js';
-import { FREQS } from '../recurring.js';
 import { manageSectionsHtml, bindManageSections } from './manage.js';
 import { APP_VERSION, checkForUpdate } from '../update.js';
-import { base64ToBlob } from '../photos.js';
-import { BACKUP_STORES, download, downloadFullBackup, markBackedUp, backupStatus, agoText, storagePersisted, requestPersistentStorage } from '../backup.js';
-
-// 還原前檢查備份檔結構，有問題就丟出說明哪裡錯的錯誤
-const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
-const isStr = v => typeof v === 'string';
-const isId = v => v === undefined || (Number.isInteger(v) && v > 0);
-const YMD = /^\d{4}-\d{2}-\d{2}$/;
-const isType = v => v === 'expense' || v === 'income';
-const isItem = i => isObj(i) && Number.isFinite(i.qty ?? 0) && Number.isFinite(i.price ?? 0);
-const RECORD_CHECKS = {
-  transactions: r => isId(r.id) && YMD.test(r.date) && Number.isFinite(r.amount) && isType(r.type)
-    && (r.categoryId == null || isStr(r.categoryId)) && (r.items === undefined || (Array.isArray(r.items) && r.items.every(isItem)))
-    && (r.invoiceNo === undefined || isStr(r.invoiceNo)) && (r.photoCount === undefined || (Number.isInteger(r.photoCount) && r.photoCount >= 0)),
-  categories: r => isStr(r.id) && r.id && isStr(r.name) && isStr(r.icon) && isType(r.type),
-  budgets: r => isStr(r.key) && r.key && Number.isFinite(r.amount),
-  rules: r => isStr(r.key) && r.key && isStr(r.categoryId),
-  recurring: r => isId(r.id) && isType(r.type) && r.freq in FREQS && Number.isFinite(r.amount) && isStr(r.categoryId) && YMD.test(r.startDate)
-    && (r.lastRun == null || YMD.test(r.lastRun)),
-  quick: r => isId(r.id) && isType(r.type) && isStr(r.label) && Number.isFinite(r.amount) && isStr(r.categoryId),
-  photos: r => isId(r.id) && Number.isInteger(r.txId) && isStr(r.data),
-};
-const STORE_NAMES = { transactions: '紀錄', categories: '分類', budgets: '預算', rules: '分類習慣', recurring: '固定收支', quick: '常用項目', photos: '照片' };
-function validateBackup(data) {
-  for (const [s, ok] of Object.entries(RECORD_CHECKS)) {
-    const list = data[s];
-    if (list === undefined) continue;
-    if (!Array.isArray(list)) throw new Error(`「${STORE_NAMES[s]}」格式不正確`);
-    const bad = list.findIndex(r => !isObj(r) || !ok(r));
-    if (bad < 0) continue;
-    const r = list[bad];
-    const hint = isObj(r) ? [r.date, r.name || r.label || r.note].filter(isStr).join(' ') : '';
-    throw new Error(`第 ${bad + 1} 筆${STORE_NAMES[s]}${hint ? `（${hint}）` : ''}欄位不完整或格式錯誤`);
-  }
-}
+import { planRestore, applyRestore, STORE_NAMES } from '../restore.js';
+import { download, downloadFullBackup, markBackedUp, backupStatus, agoText, storagePersisted, requestPersistentStorage } from '../backup.js';
 
 export async function renderSettings(root) {
   const apiKey = await db.getSetting('apiKey', '');
@@ -110,29 +76,28 @@ export async function renderSettings(root) {
 
   $('#s-restore', root).onchange = async e => {
     const f = e.target.files[0];
+    e.target.value = ''; // 之後可以再選同一個檔案
     if (!f) return;
     let data;
     try { data = JSON.parse(await f.text()); } catch { return toast('檔案格式不正確'); }
     if (data?.app !== 'ledger') return toast('這不是記帳本的備份檔');
-    let photos;
-    try {
-      validateBackup(data);
-      // 照片先在 transaction 外轉好；壞掉的照片會在這裡就報錯，還沒動到任何資料
-      photos = (data.photos || []).map((p, i) => {
-        const { data: b64, type, ...rest } = p;
-        try { return { ...rest, blob: base64ToBlob(b64, type) }; } catch { throw new Error(`第 ${i + 1} 張照片內容損壞`); }
-      });
-    } catch (err) {
-      return toast(`備份檔有問題，沒有還原：${err.message}`, 'over');
+    let plan;
+    // 檢查整份備份、照片先在 transaction 外轉好；有任何問題就整份不還原，還沒動到任何資料
+    try { plan = planRestore(data); }
+    catch (err) { return alert(`備份檔有問題，沒有還原，目前的資料沒有變動。\n\n${err.message}`); }
+
+    const notes = [];
+    const kept = plan.missing.filter(s => s !== 'photos');
+    if (kept.length) notes.push(`這份備份沒有「${kept.map(s => STORE_NAMES[s]).join('、')}」，手機上現有的會保留。`);
+    if (!plan.photos) {
+      const n = await db.count('photos');
+      if (n) notes.push(`這份備份沒有照片：手機上現有的 ${n} 張照片會保留，但它們原本屬於目前的紀錄，還原後可能會對應到不同的紀錄。`);
     }
-    if (!confirm(`用這個備份（${(data.transactions || []).length} 筆紀錄、${photos.length} 張照片）取代目前所有資料？目前的資料會被覆蓋。`)) return;
+    if (plan.orphanPhotos) notes.push(`有 ${plan.orphanPhotos} 張照片找不到對應的紀錄，還原後不會顯示。`);
+    const what = `${data.transactions.length} 筆紀錄${plan.photos ? `、${plan.photos.length} 張照片` : ''}`;
+    if (!confirm(`用這個備份（${what}）取代目前的資料？備份裡有的資料會被覆蓋。${notes.length ? '\n\n' + notes.join('\n') : ''}`)) return;
     try {
-      // 清空與寫入在同一個 transaction：任何一筆寫不進去，就全部取消，原本的資料保持不變
-      await db.transact([...BACKUP_STORES, 'photos'], t => {
-        for (const s of [...BACKUP_STORES, 'photos']) t.objectStore(s).clear();
-        for (const s of BACKUP_STORES) for (const rec of data[s] || []) t.objectStore(s).put(rec);
-        for (const p of photos) t.objectStore('photos').put(p);
-      });
+      await applyRestore(data, plan);
     } catch (err) {
       return toast(`還原失敗，原本的資料沒有變動（${err.message || err.name}）`, 'over');
     }

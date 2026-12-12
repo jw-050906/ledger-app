@@ -75,5 +75,69 @@ check('預算：本來就超過不重複提醒', budgetCross(1100, 1200, 1000) =
 check('預算：沒設預算不提醒', budgetCross(0, 999, 0) === null);
 check('顏色：266.4/333 為 warn', levelOf(266.4 / 333) === 'warn', 266.4 / 333);
 check('顏色：剛好 100% 不是 over', levelOf(1) === 'warn');
+// 還原備份（第 2 批）
+const { validateBackup, planRestore, applyRestore } = await import('./js/restore.js');
+const goodTx = (id, extra = {}) => ({ id, date: '2026-12-01', type: 'expense', amount: 100, categoryId: 'food', items: [], note: '', store: '', ...extra });
+const bk = o => ({ app: 'ledger', version: 2, transactions: [goodTx(1)], ...o });
+const errOf = d => { try { validateBackup(d); return ''; } catch (e) { return e.message; } };
+check('還原：正常備份通過', errOf(bk({})) === '');
+check('還原：舊版備份（只有紀錄與分類）通過', errOf({ app: 'ledger', transactions: [goodTx(1)], categories: [{ id: 'food', name: '餐飲', icon: '🍱', type: 'expense' }] }) === '');
+let m = errOf(bk({ transactions: [goodTx(1), goodTx(2, { date: '2026-02-31' })] }));
+check('還原：不存在的日期整份拒絕並指出哪一筆', m.includes('第 2 筆紀錄') && m.includes('2026-02-31') && m.includes('日期不存在'), m);
+m = errOf(bk({ transactions: [goodTx(1, { amount: 0 })] }));
+check('還原：金額 0 整份拒絕', m.includes('金額必須大於 0'), m);
+m = errOf(bk({ transactions: [goodTx(1, { amount: -5, store: '全聯' })] }));
+check('還原：負數金額整份拒絕，訊息含金額與店名', m.includes('金額必須大於 0') && m.includes('-$5') && m.includes('全聯'), m);
+m = errOf(bk({ transactions: [goodTx(1, { date: '2026/12/01' })] }));
+check('還原：日期格式錯誤', m.includes('日期格式錯誤'), m);
+m = errOf(bk({ recurring: [{ id: 1, type: 'expense', freq: 'monthly', amount: 500, categoryId: 'bills', startDate: '2026-04-31' }] }));
+check('還原：固定收支開始日期不存在', m.includes('固定收支') && m.includes('開始日期不存在'), m);
+m = errOf(bk({ quick: [{ id: 1, type: 'expense', label: '咖啡', amount: 0, categoryId: 'food' }] }));
+check('還原：常用項目金額 0', m.includes('常用項目') && m.includes('金額必須大於 0'), m);
+m = errOf(bk({ transactions: Array.from({ length: 8 }, (_, i) => goodTx(i + 1, { amount: 0 })) }));
+check('還原：問題超過 5 筆時列總數與前 5 筆', m.startsWith('共 8 筆') && m.includes('其餘 3 筆'), m);
+check('還原：沒有紀錄的檔案拒絕', errOf({ app: 'ledger' }).includes('沒有「紀錄」'));
+const pl = planRestore(bk({ categories: [] }));
+check('還原規劃：檔案沒有的表列為保留', pl.missing.join() === 'budgets,rules,recurring,quick,photos' && pl.photos === null, JSON.stringify(pl.missing));
+const onePx = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+const pl2 = planRestore(bk({ photos: [{ id: 1, txId: 1, type: 'image/png', data: onePx }, { id: 2, txId: 99, type: 'image/png', data: onePx }] }));
+check('還原規劃：找不到紀錄的照片', pl2.orphanPhotos === 1 && pl2.stores.includes('photos'), pl2.orphanPhotos);
+let threwPhoto = false; try { planRestore(bk({ photos: [{ id: 1, txId: 1, data: '###' }] })); } catch { threwPhoto = true; }
+check('還原規劃：照片內容損壞整份拒絕', threwPhoto);
+
+// 實際寫入資料庫（只影響這個測試網址 localhost 的資料庫）
+const { db } = await import('./js/db.js');
+const ALL = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos'];
+const reset = async () => { for (const s of ALL) await db.clear(s); };
+await reset();
+await db.put('rules', { key: '全聯', categoryId: 'daily', type: 'expense', hits: 3 });
+await db.put('quick', { id: 1, label: '咖啡', type: 'expense', amount: 60, categoryId: 'food' });
+await db.put('categories', { id: 'cx', name: '自訂', icon: '⭐', type: 'expense', order: 50 });
+await db.put('transactions', goodTx(1, { photoCount: 1 }));
+await db.put('photos', { id: 1, txId: 1, blob: new Blob(['x'], { type: 'image/jpeg' }), createdAt: 1 });
+// 只有紀錄的備份：其他資料保留
+let d = bk({ transactions: [goodTx(1, { photoCount: 0 }), goodTx(2, { photoCount: 5 })] });
+await applyRestore(d, planRestore(d));
+check('寫入：沒帶的分類習慣保留', (await db.all('rules')).length === 1);
+check('寫入：沒帶的常用項目保留', (await db.all('quick')).length === 1);
+check('寫入：沒帶的分類保留', (await db.get('categories', 'cx'))?.name === '自訂');
+check('寫入：沒帶的照片保留', (await db.count('photos')) === 1);
+check('寫入：照片數依實際照片重算', (await db.get('transactions', 1)).photoCount === 1 && (await db.get('transactions', 2)).photoCount === 0,
+  JSON.stringify([(await db.get('transactions', 1)).photoCount, (await db.get('transactions', 2)).photoCount]));
+// 帶照片的備份：照片整個換成備份裡的
+d = bk({ transactions: [goodTx(1), goodTx(2)], photos: [{ id: 7, txId: 2, type: 'image/png', data: onePx }] });
+await applyRestore(d, planRestore(d));
+check('寫入：備份的照片取代原本的照片', (await db.count('photos')) === 1 && (await db.get('photos', 7))?.txId === 2);
+check('寫入：換照片後照片數正確', (await db.get('transactions', 1)).photoCount === 0 && (await db.get('transactions', 2)).photoCount === 1);
+// 寫入途中失敗：全部取消，原本的資料不變
+const beforeTx = JSON.stringify(await db.all('transactions'));
+d = bk({ transactions: [goodTx(1, { amount: 999 })], rules: [{ key: 'ok', categoryId: 'food' }] });
+const badPlan = planRestore(d);
+d.rules.push({ categoryId: 'food' }); // 繞過檢查塞一筆沒有 key 的資料，讓寫入失敗
+let failed = false; try { await applyRestore(d, badPlan); } catch { failed = true; }
+check('寫入失敗：會報錯', failed);
+check('寫入失敗：原本的紀錄不變', JSON.stringify(await db.all('transactions')) === beforeTx);
+check('寫入失敗：原本的分類習慣不變', (await db.all('rules')).length === 1 && (await db.get('rules', '全聯')) != null);
+await reset();
 document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
 </script></body></html>
