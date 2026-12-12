@@ -1,4 +1,4 @@
-import { getCategories } from '../categories.js';
+import { getCategories, catIcon } from '../categories.js';
 import { $, $$, esc, money, levelOf, toast, openModal, closeModal, BUDGET_WARN_RATIO } from '../util.js';
 import { monthUsage, setBudget, barHtml } from '../budget-calc.js';
 
@@ -41,7 +41,7 @@ export async function renderBudget(root) {
         const r = limit ? spent / limit : 0;
         return `<div style="padding:8px 0;border-bottom:1px solid var(--line)">
           <div class="row between">
-            <span>${esc(c.icon)} ${esc(c.name)}</span>
+            <span class="row">${catIcon(c, 'sm')} ${esc(c.name)}</span>
             <span class="small ${limit ? 'txt-' + levelOf(r) : 'muted'}">${money(spent)}${limit ? ' / ' + money(limit) : ''}
               <button class="btn sm" data-edit="cat:${esc(c.id)}" style="margin-left:6px">${limit ? '改' : '設定'}</button></span>
           </div>

@@ -1,6 +1,6 @@
 // 共用的交易編輯／確認表單（彈出視窗）：編輯明細、確認 QR 或 AI 辨識結果都用這個
 import { db } from '../db.js';
-import { getCategories } from '../categories.js';
+import { getCategories, catIcon } from '../categories.js';
 import { $, $$, esc, money, ymd, isValidYmd, toast, openModal, closeModal, setBackdropGuard } from '../util.js';
 import { monthUsage, checkBudgetAlert } from '../budget-calc.js';
 import { compressPhotos, viewPhoto } from '../photos.js';
@@ -53,7 +53,7 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
         <input id="f-amount" type="number" inputmode="decimal" min="0" step="1" value="${esc(t.amount || '')}"></div>
       <div class="field"><label>分類</label>
         <div class="cat-grid">${cats.map(c => `
-          <button data-cat="${esc(c.id)}" class="${c.id === t.categoryId ? 'on' : ''}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}
+          <button data-cat="${esc(c.id)}" class="${c.id === t.categoryId ? 'on' : ''}">${catIcon(c)}${esc(c.name)}</button>`).join('')}
         </div></div>
       <div class="row">
         <div class="field grow"><label>日期</label><input id="f-date" type="date" value="${esc(t.date)}">

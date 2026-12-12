@@ -1,6 +1,6 @@
 // 常用項目、固定收支、分類習慣的管理介面
 import { db } from '../db.js';
-import { getCategories, catMap } from '../categories.js';
+import { getCategories, catMap, catIcon } from '../categories.js';
 import { $, $$, esc, money, ymd, toast } from '../util.js';
 import { FREQS, nextDate, runRecurring, lastBefore } from '../recurring.js';
 import { listRules, deleteRule } from '../rules.js';
@@ -21,7 +21,7 @@ async function catGrid(type, selected) {
   const cats = await getCategories(type);
   const sel = cats.some(c => c.id === selected) ? selected : cats[0].id;
   return { sel, html: `<div class="cat-grid">${cats.map(c =>
-    `<button data-cat="${esc(c.id)}" class="${c.id === sel ? 'on' : ''}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}</div>` };
+    `<button data-cat="${esc(c.id)}" class="${c.id === sel ? 'on' : ''}">${catIcon(c)}${esc(c.name)}</button>`).join('')}</div>` };
 }
 
 function changed() { window.dispatchEvent(new Event('ledger:changed')); }
@@ -166,14 +166,14 @@ export async function manageSectionsHtml() {
     <div class="card">
       <div class="row between"><h2>⭐ 常用項目</h2><button class="btn sm" id="m-add-quick">＋ 新增</button></div>
       ${quick.length ? quick.map(q => `<div class="list-row" data-quick="${esc(q.id)}">
-        <span>${esc(cats[q.categoryId]?.icon || '❓')}</span><span class="grow">${esc(q.label)}</span>
+        ${catIcon(cats[q.categoryId], 'sm')}<span class="grow">${esc(q.label)}</span>
         <strong>${money(q.amount)}</strong><span class="muted">›</span></div>`).join('')
         : '<p class="small muted">在記帳頁上方一鍵記帳，例如「早餐 $60」。</p>'}
     </div>
     <div class="card">
       <div class="row between"><h2>🔁 固定收支</h2><button class="btn sm" id="m-add-rec">＋ 新增</button></div>
       ${rec.length ? rec.map(r => `<div class="list-row" data-rec="${esc(r.id)}" style="${r.active ? '' : 'opacity:.5'}">
-        <span>${esc(cats[r.categoryId]?.icon || '❓')}</span>
+        ${catIcon(cats[r.categoryId], 'sm')}
         <span class="grow">${esc(r.note)}<br><span class="small muted">${FREQS[r.freq]}・下次 ${r.active ? nextDate(r) : '已停用'}</span></span>
         <strong class="${r.type === 'income' ? 'txt-ok' : ''}">${money(r.amount)}</strong><span class="muted">›</span></div>`).join('')
         : '<p class="small muted">房租、訂閱、薪水等，到期自動記帳。</p>'}
@@ -182,7 +182,7 @@ export async function manageSectionsHtml() {
       <h2>🧠 學到的分類習慣</h2>
       ${rules.length ? `<p class="small muted">輸入這些店家或備註時，會自動選對應分類。改選別的分類並儲存，就會更新。</p>
         ${rules.slice(0, 30).map(r => `<div class="list-row">
-          <span>${esc(cats[r.categoryId]?.icon || '❓')}</span><span class="grow">${esc(r.key)}</span>
+          ${catIcon(cats[r.categoryId], 'sm')}<span class="grow">${esc(r.key)}</span>
           <span class="small muted">${esc(cats[r.categoryId]?.name || '')}</span>
           <button class="btn sm" data-rule="${esc(r.key)}">忘記</button></div>`).join('')}`
         : '<p class="small muted">記帳時填了店家或備註，App 就會記住你選的分類。</p>'}

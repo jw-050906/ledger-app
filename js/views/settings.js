@@ -1,5 +1,5 @@
 import { db, txRecord } from '../db.js';
-import { getCategories, invalidateCategories, catMap } from '../categories.js';
+import { getCategories, invalidateCategories, catMap, catIcon } from '../categories.js';
 import { $, $$, esc, toast, ymd, isValidYmd, openModal, closeModal } from '../util.js';
 import { AI_MODELS } from '../ai-ocr.js';
 import { FREQS } from '../recurring.js';
@@ -70,7 +70,7 @@ export async function renderSettings(root) {
       ${['expense', 'income'].map(type => `
         <p class="small muted" style="margin:6px 0">${type === 'expense' ? '支出' : '收入'}</p>
         <div class="cat-grid">${cats.filter(c => c.type === type).map(c =>
-          `<button data-cat="${esc(c.id)}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}</div>`).join('')}
+          `<button data-cat="${esc(c.id)}">${catIcon(c)}${esc(c.name)}</button>`).join('')}</div>`).join('')}
       <p class="small muted">點分類可改名稱或圖示。</p>
     </div>
 

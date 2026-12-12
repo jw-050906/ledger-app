@@ -1,4 +1,4 @@
-import { getCategories } from '../categories.js';
+import { getCategories, catIcon } from '../categories.js';
 import { $, $$, esc, money, ymd, addDays, toast } from '../util.js';
 import { saveTx, toastSaved, saveErrorMsg } from './tx-form.js';
 import { startQrScan, startPhotoAi } from './scan.js';
@@ -95,7 +95,7 @@ export async function renderAdd(root) {
       </div>
       <div class="amount-display ${state.type}" id="amount">${esc(state.expr) || '0'}</div>
       <div class="cat-grid">${cats.map(c => `
-        <button data-cat="${esc(c.id)}" class="${c.id === state.categoryId ? 'on' : ''}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}
+        <button data-cat="${esc(c.id)}" class="${c.id === state.categoryId ? 'on' : ''}">${catIcon(c)}${esc(c.name)}</button>`).join('')}
       </div>
       <div class="row" style="margin-top:10px">
         <input class="inp" id="date" type="date" value="${esc(state.date)}" style="flex:0 0 46%">

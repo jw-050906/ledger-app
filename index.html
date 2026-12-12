@@ -6,7 +6,8 @@
   <!-- 內容安全政策：腳本只能來自本站與兩個固定版本的 CDN 檔案（Claude SDK 放在 js/vendor），
        程式只能連線到本站與 Claude API。可大幅降低被注入惡意腳本或用 fetch 外送資料的風險。 -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js; connect-src 'self' https://api.anthropic.com; img-src 'self' blob:; media-src 'none'; style-src 'self' 'unsafe-inline'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
-  <meta name="theme-color" content="#2f6f5e">
+  <meta name="theme-color" content="#1e2a44">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18223a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="記帳本">
@@ -14,7 +15,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/app.css?v=8">
+  <link rel="stylesheet" href="css/app.css?v=10">
   <script src="version.js"></script>
   <!-- integrity：檔案內容和這個雜湊值不同（被竄改）時，瀏覽器會拒絕執行。升級版本時要一起更新雜湊值 -->
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx" crossorigin="anonymous" defer></script>
@@ -25,15 +26,17 @@
     <h1 id="page-title">記帳</h1>
     <div id="budget-strip" class="budget-strip" hidden></div>
   </header>
+  <!-- 往下捲、頂端概況捲出畫面後才出現的細條（內容和頂端重複，所以對螢幕閱讀器隱藏） -->
+  <div id="mini-bar" class="mini-bar" aria-hidden="true"></div>
 
   <main id="view" class="view"></main>
 
   <nav class="tabbar">
-    <a href="#/add" data-tab="add"><span>✏️</span>記帳</a>
-    <a href="#/list" data-tab="list"><span>📒</span>明細</a>
-    <a href="#/stats" data-tab="stats"><span>📊</span>統計</a>
-    <a href="#/budget" data-tab="budget"><span>🎯</span>預算</a>
-    <a href="#/settings" data-tab="settings"><span>⚙️</span>設定</a>
+    <a href="#/add" data-tab="add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>記帳</a>
+    <a href="#/list" data-tab="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>明細</a>
+    <a href="#/stats" data-tab="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/></svg>統計</a>
+    <a href="#/budget" data-tab="budget"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".6"/></svg>預算</a>
+    <a href="#/settings" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>設定</a>
   </nav>
 
   <div id="toast" class="toast" hidden></div>

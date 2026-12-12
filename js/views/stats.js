@@ -1,9 +1,8 @@
 import { db } from '../db.js';
-import { catMap } from '../categories.js';
+import { catMap, distinctColors, catIcon } from '../categories.js';
 import { $, $$, esc, money, ymd, parseYmd, addDays, monthRange, weekRange, yearRange } from '../util.js';
 import { setListFilter } from './list.js';
 
-const PALETTE = ['#2f6f5e', '#c4553a', '#d49a1c', '#4a78b5', '#8a5bb0', '#3f9c8f', '#b5687a', '#7a8b3a', '#5f6b75', '#c27c2c', '#9a9a9a'];
 const state = { period: 'month', from: '', to: '', type: 'expense' };
 let charts = [];
 
@@ -65,9 +64,9 @@ export async function renderStats(root) {
     <div class="card"><h2>${byDay ? '每日' : '每月'}趨勢 <span class="small muted">（日均 ${money(Math.round(avgDay))}）</span></h2>
       <div class="chart-box"><canvas id="bar"></canvas></div></div>
     <div class="card"><h2>分類排行</h2>
-      ${ranked.map(([cid, v], i) => `<div class="rank-row" data-cat="${esc(cid)}">
-        <span class="dot" style="background:${PALETTE[i % PALETTE.length]}"></span>
-        <span class="grow">${esc(cats[cid]?.icon || '❓')} ${esc(cats[cid]?.name || '未分類')}</span>
+      ${ranked.map(([cid, v]) => `<div class="rank-row" data-cat="${esc(cid)}">
+        ${catIcon(cats[cid], 'sm')}
+        <span class="grow">${esc(cats[cid]?.name || '未分類')}</span>
         <span class="small muted">${Math.round(v / selTotal * 100)}%</span>
         <strong style="min-width:84px;text-align:right">${money(v)}</strong> ›
       </div>`).join('')}
@@ -98,7 +97,7 @@ export async function renderStats(root) {
     type: 'doughnut',
     data: {
       labels: ranked.map(([cid]) => cats[cid]?.name || '未分類'),
-      datasets: [{ data: ranked.map(r => r[1]), backgroundColor: ranked.map((_, i) => PALETTE[i % PALETTE.length]), borderWidth: 0 }],
+      datasets: [{ data: ranked.map(r => r[1]), backgroundColor: distinctColors(ranked.map(([cid]) => cats[cid]?.id)), borderWidth: 0 }],
     },
     options: { maintainAspectRatio: false, cutout: '58%', plugins: { legend: { position: 'right' },
       tooltip: { callbacks: { label: c => ` ${c.label} ${money(c.raw)}（${Math.round(c.raw / selTotal * 100)}%）` } } } },

@@ -3,7 +3,7 @@
 importScripts('./version.js');
 const CACHE = 'ledger-' + self.APP_VERSION;
 const SHELL = [
-  './', './index.html', './version.js', './manifest.webmanifest', './css/app.css?v=8',
+  './', './index.html', './version.js', './manifest.webmanifest', './css/app.css?v=10',
   './js/app.js', './js/db.js', './js/util.js', './js/categories.js', './js/budget-calc.js',
   './js/invoice-qr.js', './js/ai-ocr.js', './js/photos.js', './js/rules.js', './js/recurring.js',
   './js/views/add.js', './js/views/list.js', './js/views/stats.js', './js/views/budget.js',

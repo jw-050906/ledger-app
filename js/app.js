@@ -1,7 +1,7 @@
 import { $, $$, esc, money, levelOf, toast, closeByBackdrop } from './util.js';
 import { runRecurring } from './recurring.js';
 import { getCategories } from './categories.js';
-import { monthUsage, barHtml } from './budget-calc.js';
+import { monthUsage } from './budget-calc.js';
 import { renderAdd } from './views/add.js';
 import { renderList, resetListFilter } from './views/list.js';
 import { renderStats } from './views/stats.js';
@@ -34,21 +34,35 @@ async function route() {
   await renderStrip();
 }
 
-// 頂部常駐：本月總預算進度
+// 預算圓圈：r 為已用比例（超過 1 也只畫滿一圈，中間顯示實際百分比）
+function ringHtml(r) {
+  const C = 2 * Math.PI * 26;
+  const dash = Math.min(Math.max(r, 0), 1) * C;
+  return `<svg class="ring lv-ring-${levelOf(r)}" viewBox="0 0 64 64" role="img" aria-label="預算已用 ${Math.round(r * 100)}%">
+    <circle cx="32" cy="32" r="26" class="ring-bg"/>
+    <circle cx="32" cy="32" r="26" class="ring-fg" stroke-dasharray="${dash.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 32 32)"/>
+    <text x="32" y="36.5" text-anchor="middle">${Math.round(r * 100)}%</text></svg>`;
+}
+
+// 頂部常駐：本月支出與總預算進度
 async function renderStrip() {
   const el = $('#budget-strip');
   const u = await monthUsage();
   const total = u.budgets.total;
-  if (!total) {
-    el.hidden = false;
-    el.innerHTML = `本月支出 ${money(u.spent)}・<a href="#/budget" style="color:var(--primary)">設定預算</a>`;
-    return;
+  let sub = '<a href="#/budget">設定本月預算 ›</a>';
+  if (total) {
+    const left = total - u.spent;
+    sub = left >= 0 ? `預算 ${money(total)}・剩 ${money(left)}` : `預算 ${money(total)}・<strong>超支 ${money(-left)}</strong>`;
   }
-  const r = u.spent / total;
+  const mini = $('#mini-bar');
+  mini.innerHTML = `<span class="mini-t">${esc($('#page-title').textContent)}</span>
+    <span class="mini-v">本月 ${money(u.spent)}</span>
+    ${total ? `<span class="mini-p lv-ring-${levelOf(u.spent / total)}">${Math.round(u.spent / total * 100)}%</span>` : ''}`;
   el.hidden = false;
-  el.innerHTML = `<div class="row between" style="margin-bottom:4px">
-      <span>本月預算 <strong class="txt-${levelOf(r)}">${Math.round(r * 100)}%</strong></span>
-      <span>${money(u.spent)} / ${money(total)}</span></div>${barHtml(u.spent, total)}`;
+  el.innerHTML = `<div class="hero">
+      <div><div class="hero-l">本月支出</div><div class="hero-v">${money(u.spent)}</div><div class="hero-s">${sub}</div></div>
+      ${total ? ringHtml(u.spent / total) : ''}
+    </div>`;
 }
 
 // 出錯時顯示原因，而不是一片空白。資料庫的錯誤（DOMException）才提私密模式、空間等原因
@@ -99,3 +113,20 @@ try {
 } catch (err) {
   showFatal(err);
 }
+
+// 分類按鈕的選取狀態也告訴螢幕閱讀器（各畫面只切換 .on 樣式，這裡統一同步 aria-pressed）
+function syncPressed(el) {
+  if (el.matches?.('.cat-grid [data-cat]')) el.setAttribute('aria-pressed', el.classList.contains('on'));
+  el.querySelectorAll?.('.cat-grid [data-cat]').forEach(b => b.setAttribute('aria-pressed', b.classList.contains('on')));
+}
+new MutationObserver(list => {
+  for (const m of list) {
+    if (m.type === 'attributes') syncPressed(m.target);
+    else m.addedNodes.forEach(n => n.nodeType === 1 && syncPressed(n));
+  }
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+syncPressed(document.body);
+
+// 頂端概況捲出畫面後，在最上方顯示細條（用 IntersectionObserver，不會因為版面變動而閃爍）
+new IntersectionObserver(([e]) => { $('#mini-bar').classList.toggle('show', !e.isIntersecting); },
+  { rootMargin: '-40px 0px 0px 0px' }).observe($('.topbar'));
