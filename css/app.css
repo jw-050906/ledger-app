@@ -290,3 +290,5 @@ button.list-row:last-child { border-bottom: none; }
 .iv-kpis { grid-template-columns: repeat(2, 1fr); }
 .iv-kpis .kpi { min-width: 0; }
 .iv-kpis .kpi:nth-child(3) { grid-column: span 2; }
+
+.iv-month { margin: 0; padding: 2px 14px; }

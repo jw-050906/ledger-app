@@ -19,6 +19,8 @@ const shareText = n => `${n.toLocaleString()} 股`;
 
 let lastRefresh = null;  // 這次開啟投資頁的抓價結果（錯誤提示用）
 let refreshing = false;
+let tab = 'hold';        // 'hold' 總覽與持股、'trades' 交易紀錄
+let onlyStock = '';      // 交易紀錄只看這個代號（空字串 = 全部）
 
 // 組出畫面要的資料：每檔持股的成本、市值、損益與警示
 async function loadPortfolio(today) {
@@ -68,7 +70,13 @@ export async function renderInvest(root, { skipRefresh = false } = {}) {
   if (lastRefresh?.tokenRejected) notes.push(`<p class="small txt-warn">⚠️ ${esc(ERROR_TEXT.token)}（這次先用未登入的額度抓價）</p>`);
   if (refreshing) notes.push('<p class="small muted">更新收盤價中…</p>');
 
-  root.innerHTML = `
+  const tabs = `<div class="seg" style="margin-bottom:12px">
+      <button data-tab="hold" class="${tab === 'hold' ? 'on' : ''}">總覽與持股</button>
+      <button data-tab="trades" class="${tab === 'trades' ? 'on' : ''}">交易紀錄${p.trades.length ? `（${p.trades.length}）` : ''}</button>
+    </div>`;
+  root.innerHTML = tab === 'trades' ? tabs + tradesHtml(p, p.error ? notes.slice(0, 1) : [])
+    : tab === 'realized' ? tabs + realizedHtml(p) : `
+    ${tabs}
     <div class="card">
       <div class="row between"><h2>📈 投資總覽</h2><button class="btn sm" id="iv-refresh" ${refreshing ? 'disabled' : ''}>更新價格</button></div>
       ${notes.join('')}
@@ -82,19 +90,19 @@ export async function renderInvest(root, { skipRefresh = false } = {}) {
           <span><strong>${signed(t.unrealized)}</strong> <span class="small">${pct(t.unrealized, t.pricedCost)}</span></span></div>
         <div class="row between"><span class="small muted">未扣費稅（對照券商 App）</span><span class="small">${signed(t.unrealizedGross)}</span></div>
         ${t.missing ? `<p class="small txt-warn">有 ${t.missing} 檔查無價格，沒有算進市值與未實現損益</p>` : ''}
-      ` : '<p class="small muted">還沒有持股。按下方「＋ 新增交易」輸入買進紀錄。</p>'}
+      ` : '<p class="small muted">還沒有持股。按「＋ 新增交易」輸入買進紀錄。</p>'}
       <div class="row between" style="margin-top:6px"><span class="small muted">今年已實現損益</span><span>${signed(t.realizedYear)}</span></div>
       <div class="row between"><span class="small muted">累計已實現損益</span><span>${signed(t.realizedAll)}</span></div>
       <p class="small muted" style="margin-top:6px">價格為每日收盤價${t.priceDate ? `，資料日期 ${esc(t.priceDate)}` : ''}。${token ? '' : '未設定 FinMind token，查詢額度較少（可到設定填入）。'}</p>
     </div>
 
-    ${p.held.length ? `<div class="card">
-      <h2>持股</h2>
+    <div class="card">
+      <div class="row between"><h2>持股</h2><button class="btn sm primary" id="iv-add">＋ 新增交易</button></div>
       ${p.held.map(r => `<button class="list-row iv-hold" data-stock="${esc(r.id)}">
         <div class="grow" style="text-align:left">
           <div><strong>${esc(r.id)}</strong> ${esc(r.sec.name)} ${r.splits.length || r.stale || !r.last ? '⚠️' : ''}</div>
           <div class="small muted">${shareText(r.shares)}・均價 ${(r.cost / r.shares).toFixed(2)}（僅供參考）</div>
-          <div class="small muted">${r.last ? `收盤 ${r.last.close}（${esc(r.last.date)}${r.stale ? '，<span class="txt-warn">可能過期</span>' : ''}）` : '<span class="txt-warn">查無價格</span>'}</div>
+          <div class="small muted">${r.last ? `市價 <strong>${r.last.close}</strong>（${esc(r.last.date)} 收盤${r.stale ? '，<span class="txt-warn">可能過期</span>' : ''}）` : '<span class="txt-warn">查無價格</span>'}</div>
           ${r.splits.length ? '<div class="small txt-warn">股數可能需調整，損益暫不可信</div>' : ''}
         </div>
         <div style="text-align:right">
@@ -102,29 +110,86 @@ export async function renderInvest(root, { skipRefresh = false } = {}) {
           <div class="small">${r.val ? signed(r.val.unrealized) : ''}</div>
           <div class="small">${r.val ? pct(r.val.unrealized, r.cost) : ''}</div>
         </div></button>`).join('')}
-    </div>` : ''}
-
-    <div class="card">
-      <div class="row between"><h2>交易紀錄</h2><button class="btn sm primary" id="iv-add">＋ 新增交易</button></div>
-      ${p.trades.length ? [...p.trades].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id).map(x => `
-        <button class="list-row iv-trade" data-id="${x.id}">
-          <div class="grow" style="text-align:left">
-            <div><span class="iv-side ${x.side}">${x.side === 'buy' ? '買' : '賣'}</span> <strong>${esc(x.stockId)}</strong> ${esc(p.rows.find(r => r.id === x.stockId)?.sec.name || '')}</div>
-            <div class="small muted">${esc(x.date)}・${shareText(x.shares)} @ ${x.price}${x.note ? `・${esc(x.note)}` : ''}</div>
-          </div>
-          <div class="small" style="text-align:right">${yuan(x.shares * x.price)}<div class="muted">費 ${yuan(x.fee)}${x.side === 'sell' ? `・稅 ${yuan(x.tax)}` : ''}</div></div>
-        </button>`).join('') : '<p class="small muted">還沒有交易紀錄。</p>'}
     </div>
     <p class="small muted" style="text-align:center">已實現損益採先進先出（FIFO）。股利、分割與減資 v1 尚未自動處理。</p>
   `;
 
   const rerender = opts => renderInvest(root, opts);
-  $('#iv-add', root).onclick = () => editTrade(null, p, rerender);
+  const add = $('#iv-add', root);
+  if (add) add.onclick = () => editTrade(null, p, rerender);
   $$('.iv-trade', root).forEach(b => b.onclick = () => editTrade(p.trades.find(x => x.id === Number(b.dataset.id)), p, rerender));
-  $$('.iv-hold', root).forEach(b => b.onclick = () => showHolding(p.rows.find(r => r.id === b.dataset.stock)));
-  $('#iv-refresh', root).onclick = () => doRefresh(root, true).catch(e => console.warn('更新收盤價失敗', e?.message));
+  $$('.iv-hold', root).forEach(b => b.onclick = () => showHolding(p.rows.find(r => r.id === b.dataset.stock), p, rerender));
+  $$('[data-tab]', root).forEach(b => b.onclick = () => { tab = b.dataset.tab; onlyStock = ''; rerender({ skipRefresh: true }); scrollTo(0, 0); });
+  const all = $('#iv-all-trades', root);
+  if (all) all.onclick = () => { onlyStock = ''; rerender({ skipRefresh: true }); };
+  const back = $('#iv-back-hold', root);
+  if (back) back.onclick = () => { tab = 'hold'; onlyStock = ''; rerender({ skipRefresh: true }); scrollTo(0, 0); };
+  const rf = $('#iv-refresh', root);
+  if (rf) rf.onclick = () => doRefresh(root, true).catch(e => console.warn('更新收盤價失敗', e?.message));
 
   if (!skipRefresh && !refreshing) doRefresh(root, false).catch(e => console.warn('更新收盤價失敗', e?.message));
+}
+
+// 交易日期新的在上；同一天後輸入的在上
+const byDateDesc = (a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id;
+
+function tradeRow(x, name) {
+  return `<button class="list-row iv-trade" data-id="${x.id}">
+    <div class="grow" style="text-align:left">
+      <div><span class="iv-side ${x.side}">${x.side === 'buy' ? '買' : '賣'}</span> <strong>${esc(x.stockId)}</strong> ${esc(name || '')}</div>
+      <div class="small muted">${esc(x.date)}・${shareText(x.shares)} @ ${x.price}${x.note ? `・${esc(x.note)}` : ''}</div>
+    </div>
+    <div class="small" style="text-align:right">${yuan(x.shares * x.price)}<div class="muted">費 ${yuan(x.fee)}${x.side === 'sell' ? `・稅 ${yuan(x.tax)}` : ''}</div></div>
+  </button>`;
+}
+
+// 「交易紀錄」分頁：依月份分組，新的在上
+function tradesHtml(p, notes) {
+  const nameOf = id => p.rows.find(r => r.id === id)?.sec.name;
+  const list = onlyStock ? p.trades.filter(x => x.stockId === onlyStock) : p.trades;
+  const groups = {};
+  for (const x of [...list].sort(byDateDesc)) (groups[x.date.slice(0, 7)] ||= []).push(x);
+  return `
+    ${onlyStock ? `<div class="card row between" style="margin-bottom:8px">
+      <div><strong>${esc(onlyStock)} ${esc(nameOf(onlyStock) || '')}</strong><div class="small muted">買賣明細，共 ${list.length} 筆</div></div>
+      <button class="btn sm" style="white-space:nowrap" id="iv-all-trades">看全部個股</button></div>` : ''}
+    <div class="row between" style="margin-bottom:4px"><span class="small muted">點一筆可以編輯或刪除</span>
+      <button class="btn sm primary" id="iv-add">＋ 新增交易</button></div>
+    ${notes.join('')}
+    ${list.length ? Object.entries(groups).map(([m, list]) => {
+      const buy = list.filter(x => x.side === 'buy').length, sell = list.length - buy;
+      return `<div class="day-group"><h3><span>${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月</span><span>${[buy && `買 ${buy} 筆`, sell && `賣 ${sell} 筆`].filter(Boolean).join('・')}</span></h3>
+        <div class="card iv-month">${list.map(x => tradeRow(x, nameOf(x.stockId))).join('')}</div></div>`;
+    }).join('') : '<p class="small muted">還沒有交易紀錄。</p>'}`;
+}
+
+// 單一個股的已實現損益明細（每一筆賣出一行），依月份分組，新的在上
+function realizedHtml(p) {
+  const row = p.rows.find(r => r.id === onlyStock);
+  const list = [...(row?.st.realized || [])].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.tradeId - a.tradeId);
+  const total = list.reduce((s, x) => s + x.pnl, 0);
+  const groups = {};
+  for (const x of list) (groups[x.date.slice(0, 7)] ||= []).push(x);
+  return `
+    <div class="card row between" style="margin-bottom:8px">
+      <div><strong>${esc(onlyStock)} ${esc(row?.sec.name || '')}</strong>
+        <div class="small muted">已實現損益明細，共 ${list.length} 筆，合計 ${signed(total)}</div></div>
+      <button class="btn sm" style="white-space:nowrap" id="iv-back-hold">回到持股</button></div>
+    <p class="small muted" style="margin:0 4px 4px">每一筆賣出：賣出淨收（扣手續費、證交稅）減掉這些股數的買進成本（先進先出）。點一筆可以編輯那筆賣出。</p>
+    ${list.length ? Object.entries(groups).map(([m, items]) => {
+      const sum = items.reduce((s, x) => s + x.pnl, 0);
+      return `<div class="day-group"><h3><span>${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月</span><span>${signed(sum)}</span></h3>
+        <div class="card iv-month">${items.map(x => {
+          const t = p.trades.find(y => y.id === x.tradeId);
+          return `<button class="list-row iv-trade" data-id="${x.tradeId}">
+            <div class="grow" style="text-align:left">
+              <div>${esc(x.date)} 賣 ${shareText(x.shares)}${t ? ` @ ${t.price}` : ''}</div>
+              <div class="small muted">淨收 ${yuan(x.proceeds)}・成本 ${yuan(x.cost)}</div>
+            </div>
+            <div style="text-align:right">${signed(x.pnl)}<div class="small">${pct(x.pnl, x.cost)}</div></div>
+          </button>`;
+        }).join('')}</div></div>`;
+    }).join('') : '<p class="small muted">這檔還沒有賣出紀錄。</p>'}`;
 }
 
 async function doRefresh(root, force) {
@@ -141,7 +206,7 @@ async function doRefresh(root, force) {
 }
 
 // 單一持股的 FIFO 批次明細與已實現紀錄
-function showHolding(r) {
+function showHolding(r, p, rerender) {
   const lots = r.st.lots.filter(l => l.left > 0);
   openModal(`
     <h2 style="font-size:1.1rem">${esc(r.id)} ${esc(r.sec.name)}</h2>
@@ -149,7 +214,10 @@ function showHolding(r) {
     ${r.last ? '' : '<p class="small txt-warn">查無價格：代號可能不正確，或 FinMind 還沒有資料。</p>'}
     ${r.stale ? `<p class="small txt-warn">最新收盤價是 ${esc(r.last.date)}，超過 ${STALE_DAYS} 天沒有更新。</p>` : ''}
     ${r.val ? `<table class="items-table">
-      <tr><td>市值</td><td>${yuan(r.val.value)}</td></tr>
+      <tr><td>目前市價（${esc(r.last.date)} 收盤）</td><td><strong>${r.last.close}</strong></td></tr>
+      <tr><td>持有股數</td><td>${r.shares.toLocaleString()} 股</td></tr>
+      <tr><td>平均成本（含買進手續費）</td><td>${(r.cost / r.shares).toFixed(2)}</td></tr>
+      <tr><td>市值（市價 × 股數）</td><td>${yuan(r.val.value)}</td></tr>
       <tr><td>預估賣出手續費</td><td>${yuan(r.val.estFee)}</td></tr>
       <tr><td>預估證交稅</td><td>${yuan(r.val.estTax)}</td></tr>
       <tr><td>剩餘成本</td><td>${yuan(r.cost)}</td></tr>
@@ -158,11 +226,15 @@ function showHolding(r) {
     </table>` : ''}
     <h3 style="font-size:.95rem;margin:14px 0 4px">剩餘批次（先進先出）</h3>
     <table class="items-table">${lots.map(l => `<tr><td>${esc(l.date)} @ ${l.price}</td><td>${l.left.toLocaleString()} / ${l.shares.toLocaleString()} 股・成本 ${yuan(l.cost * l.left / l.shares)}</td></tr>`).join('')}</table>
-    ${r.st.realized.length ? `<h3 style="font-size:.95rem;margin:14px 0 4px">已實現</h3>
-      <table class="items-table">${r.st.realized.map(x => `<tr><td>${esc(x.date)} 賣 ${x.shares.toLocaleString()} 股</td><td>${signed(x.pnl)}</td></tr>`).join('')}</table>` : ''}
-    <button class="btn block" style="margin-top:12px" id="iv-close">關閉</button>
+    ${r.st.realized.length ? `<button class="btn block" style="margin-top:14px" id="iv-stock-realized">已實現損益明細（${r.st.realized.length} 筆，合計 ${signed(r.st.realized.reduce((s, x) => s + x.pnl, 0))}）›</button>` : ''}
+    <button class="btn block" style="margin-top:8px" id="iv-stock-trades">買賣明細（${p.trades.filter(x => x.stockId === r.id).length} 筆）›</button>
+    <button class="btn block" style="margin-top:8px" id="iv-close">關閉</button>
   `);
   $('#iv-close').onclick = closeModal;
+  // 另開一頁看這檔的全部買賣
+  $('#iv-stock-trades').onclick = () => { closeModal(); tab = 'trades'; onlyStock = r.id; rerender({ skipRefresh: true }); scrollTo(0, 0); };
+  const rz = $('#iv-stock-realized');
+  if (rz) rz.onclick = () => { closeModal(); tab = 'realized'; onlyStock = r.id; rerender({ skipRefresh: true }); scrollTo(0, 0); };
 }
 
 // 新增或編輯一筆交易
