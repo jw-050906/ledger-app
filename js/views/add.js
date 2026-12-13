@@ -109,7 +109,6 @@ export async function renderAdd(root) {
         <button data-type="income" class="${state.type === 'income' ? 'on' : ''}">收入</button>
         <button data-type="transfer" class="${isTransfer ? 'on' : ''}">轉帳</button>
       </div>
-      <div class="amount-display ${state.type}" id="amount">${esc(state.expr) || '0'}</div>
       ${isTransfer ? `<div class="transfer-row">
           <button class="pay-btn grow" id="tf-from"><span class="small muted">從</span> ${await accText(pay.accountId)}</button>
           <span class="muted">→</span>
@@ -127,6 +126,8 @@ export async function renderAdd(root) {
           <input type="file" accept="image/*" multiple id="photo" hidden></label>
       </div>
       <div class="chips note-chips" id="note-chips" style="margin:8px 0 0"></div>
+      <!-- 金額放在數字鍵盤正上方：分類很多時，打數字也看得到自己輸入的金額 -->
+      <div class="amount-display ${state.type}" id="amount">${esc(state.expr) || '0'}</div>
       <div class="keypad">
         ${['7', '8', '9', '⌫', '4', '5', '6', '+', '1', '2', '3', '-', '00', '0', '.'].map(k =>
           `<button data-k="${k}" class="${'⌫+-'.includes(k) ? 'op' : ''}">${k}</button>`).join('')}

@@ -106,7 +106,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--muted); font-weight: 600; }
 .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 
-.amount-display { font-size: 2.8rem; font-weight: 700; text-align: right; padding: 4px 4px 8px; letter-spacing: -.5px;
+.amount-display { font-size: 2.8rem; font-weight: 700; text-align: right; padding: 8px 4px 0; margin-top: 4px; letter-spacing: -.5px;
   font-variant-numeric: tabular-nums; }
 .amount-display.expense { color: var(--expense); }
 .amount-display.income { color: var(--income); }
