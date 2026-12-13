@@ -1,21 +1,11 @@
 // 常用項目、固定收支、分類習慣的管理介面
 import { db } from '../db.js';
 import { getCategories, catMap, catIcon } from '../categories.js';
-import { $, $$, esc, money, ymd, toast, roundMoney } from '../util.js';
+import { $, $$, esc, money, ymd, toast, roundMoney, openSheet } from '../util.js';
 import { FREQS, nextDate, runRecurring, lastBefore } from '../recurring.js';
 import { listRules, deleteRule } from '../rules.js';
-
-// 疊在原本視窗上面的第二層視窗，關掉後回到原本的編輯畫面
-function openSheet(html) {
-  const ov = document.createElement('div');
-  ov.className = 'modal';
-  ov.style.zIndex = 45;
-  ov.innerHTML = `<div class="modal-box">${html}</div>`;
-  document.body.appendChild(ov);
-  const close = () => ov.remove();
-  ov.addEventListener('click', e => { if (e.target === ov) close(); });
-  return { box: ov.firstElementChild, close };
-}
+import { lastPay, normalizePay } from '../accounts.js';
+import { payText, pickPay } from './pay-picker.js';
 
 async function catGrid(type, selected) {
   const cats = await getCategories(type);
@@ -45,13 +35,25 @@ export async function openQuickEditor(item = {}, onDone) {
         <div class="field" style="width:110px"><label>金額</label><input id="q-amt" type="number" inputmode="decimal" value="${esc(q.amount || '')}"></div>
       </div>
       <div class="field"><label>分類</label>${g.html}</div>
+      <div class="field"><label>${q.type === 'expense' ? '付款方式' : '入帳帳戶'}</label>
+        <button class="pay-btn block" id="q-pay">${q.accountId ? await payText(q, q.type) : '<span class="muted">每次用上次的付款方式</span>'} <span class="muted pay-chev">›</span></button>
+        ${q.accountId ? '<button class="linkish small" id="q-pay-clear">改回「每次用上次的」</button>' : ''}</div>
       <div class="row">
         ${isEdit ? '<button class="btn danger grow" id="q-del">刪除</button>' : '<button class="btn grow" id="q-cancel">取消</button>'}
         <button class="btn primary grow" id="q-save">儲存</button>
       </div>
     `);
     const sync = () => { q.label = $('#q-label', box).value.trim(); q.amount = roundMoney($('#q-amt', box).value); };
-    $$('[data-ty]', box).forEach(b => b.onclick = () => { sync(); q.type = b.dataset.ty; q.categoryId = ''; close(); draw(); });
+    $$('[data-ty]', box).forEach(b => b.onclick = () => { sync(); q.type = b.dataset.ty; q.categoryId = ''; q.accountId = ''; q.channelId = ''; close(); draw(); });
+    $('#q-pay', box).onclick = async () => {
+      sync();
+      const p = await pickPay({ type: q.type, pay: q });
+      if (!p) return;
+      q.accountId = p.accountId; q.channelId = p.channelId;
+      close(); draw();
+    };
+    const qc = $('#q-pay-clear', box);
+    if (qc) qc.onclick = () => { sync(); q.accountId = ''; q.channelId = ''; close(); draw(); };
     $$('[data-cat]', box).forEach(b => b.onclick = () => {
       q.categoryId = b.dataset.cat; $$('[data-cat]', box).forEach(x => x.classList.toggle('on', x === b));
     });
@@ -64,8 +66,8 @@ export async function openQuickEditor(item = {}, onDone) {
       sync();
       if (!q.label) return toast('請輸入名稱');
       if (!(q.amount > 0)) return toast('請輸入金額');
-      const rec = { label: q.label, type: q.type, amount: q.amount, categoryId: q.categoryId, note: q.note || q.label,
-        order: q.order ?? Date.now() };
+      const rec = normalizePay({ label: q.label, type: q.type, amount: q.amount, categoryId: q.categoryId, note: q.note || q.label,
+        order: q.order ?? Date.now(), accountId: q.accountId, channelId: q.channelId });
       if (isEdit) rec.id = q.id;
       await db.put('quick', rec);
       close(); toast('已存成常用項目'); changed(); onDone?.();
@@ -79,6 +81,7 @@ export async function openRecurringEditor(item = {}, onDone) {
   const r = { type: 'expense', amount: '', categoryId: '', note: '', store: '', freq: 'monthly', startDate: ymd(), active: true, ...item };
   const isEdit = !!r.id && !!r.freq && !item.date; // 從交易帶入時有 date
   if (!isEdit) { delete r.id; delete r.lastRun; }
+  if (!isEdit && !r.accountId) Object.assign(r, await lastPay(r.type));
   const draw = async () => {
     const g = await catGrid(r.type, r.categoryId);
     r.categoryId = g.sel;
@@ -93,6 +96,8 @@ export async function openRecurringEditor(item = {}, onDone) {
         <div class="field" style="width:110px"><label>金額</label><input id="r-amt" type="number" inputmode="decimal" value="${esc(r.amount || '')}"></div>
       </div>
       <div class="field"><label>分類</label>${g.html}</div>
+      <div class="field"><label>${r.type === 'expense' ? '付款方式（例如 Netflix 從信用卡扣）' : '入帳帳戶'}</label>
+        <button class="pay-btn block" id="r-pay">${await payText(r, r.type)} <span class="muted pay-chev">›</span></button></div>
       <div class="row">
         <div class="field grow"><label>頻率</label>
           <select id="r-freq">${Object.entries(FREQS).map(([k, v]) => `<option value="${k}" ${k === r.freq ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
@@ -110,7 +115,18 @@ export async function openRecurringEditor(item = {}, onDone) {
       r.freq = $('#r-freq', box).value; r.startDate = $('#r-start', box).value || ymd();
       const a = $('#r-active', box); if (a) r.active = a.checked;
     };
-    $$('[data-ty]', box).forEach(b => b.onclick = () => { sync(); r.type = b.dataset.ty; r.categoryId = ''; close(); draw(); });
+    $$('[data-ty]', box).forEach(b => b.onclick = async () => {
+      sync(); r.type = b.dataset.ty; r.categoryId = ''; r.channelId = '';
+      r.accountId = (await lastPay(r.type)).accountId || '';
+      close(); draw();
+    });
+    $('#r-pay', box).onclick = async () => {
+      sync();
+      const p = await pickPay({ type: r.type, pay: r });
+      if (!p) return;
+      r.accountId = p.accountId; r.channelId = p.channelId;
+      close(); draw();
+    };
     $$('[data-cat]', box).forEach(b => b.onclick = () => {
       r.categoryId = b.dataset.cat; $$('[data-cat]', box).forEach(x => x.classList.toggle('on', x === b));
     });
@@ -123,8 +139,9 @@ export async function openRecurringEditor(item = {}, onDone) {
       sync();
       if (!r.note) return toast('請輸入名稱');
       if (!(r.amount > 0)) return toast('請輸入金額');
-      const rec = { type: r.type, amount: r.amount, categoryId: r.categoryId, note: r.note, store: '',
-        freq: r.freq, startDate: r.startDate, active: r.active, lastRun: r.lastRun || null };
+      const rec = normalizePay({ type: r.type, amount: r.amount, categoryId: r.categoryId, note: r.note, store: '',
+        freq: r.freq, startDate: r.startDate, active: r.active, lastRun: r.lastRun || null,
+        accountId: r.accountId, channelId: r.channelId });
       if (isEdit) rec.id = r.id;
       // 從交易帶入時，那一筆已經記過了，從下一期開始自動記
       if (!isEdit && item.date && item.date === r.startDate) rec.lastRun = r.startDate;

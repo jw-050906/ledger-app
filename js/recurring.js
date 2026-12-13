@@ -53,6 +53,7 @@ function addOccurrence(ruleId, date) {
       t.objectStore('transactions').add(txRecord({
         type: rule.type, amount: rule.amount, categoryId: rule.categoryId, date,
         note: rule.note || '', store: rule.store || '', source: 'recurring', recurringId: rule.id,
+        accountId: rule.accountId, channelId: rule.type === 'expense' ? rule.channelId : undefined,
       }));
       rule.lastRun = date;
       rs.put(rule);

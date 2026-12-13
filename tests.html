@@ -3,6 +3,11 @@
 <style>body{font-family:sans-serif;padding:16px}.ok{color:green}.bad{color:red}</style></head>
 <body><h1>電子發票 QR 解析測試</h1><ul id="out"></ul>
 <script type="module">
+// 測試會清空這個網址的記帳資料庫：只准在本機執行，就算這個檔案被部署到正式網址也不會清掉真正的紀錄
+if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+  document.body.textContent = '這個測試頁會清空記帳資料，只能在本機（localhost）執行。';
+  throw new Error('只能在本機執行測試');
+}
 import { parseInvoiceQr, isLeftQr, isRightQr, decodeQrBytes } from './js/invoice-qr.js';
 const out = document.getElementById('out');
 const check = (name, cond, detail = '') => {
@@ -98,16 +103,16 @@ m = errOf(bk({ transactions: Array.from({ length: 8 }, (_, i) => goodTx(i + 1, {
 check('還原：問題超過 5 筆時列總數與前 5 筆', m.startsWith('共 8 筆') && m.includes('其餘 3 筆'), m);
 check('還原：沒有紀錄的檔案拒絕', errOf({ app: 'ledger' }).includes('沒有「紀錄」'));
 const pl = planRestore(bk({ categories: [] }));
-check('還原規劃：檔案沒有的表列為保留', pl.missing.join() === 'budgets,rules,recurring,quick,photos' && pl.photos === null, JSON.stringify(pl.missing));
+check('還原規劃：檔案沒有的表列為保留', pl.missing.join() === 'budgets,rules,recurring,quick,accounts,channels,photos' && pl.photos === null, JSON.stringify(pl.missing));
 const onePx = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 const pl2 = planRestore(bk({ photos: [{ id: 1, txId: 1, type: 'image/png', data: onePx }, { id: 2, txId: 99, type: 'image/png', data: onePx }] }));
 check('還原規劃：找不到紀錄的照片', pl2.orphanPhotos === 1 && pl2.stores.includes('photos'), pl2.orphanPhotos);
 let threwPhoto = false; try { planRestore(bk({ photos: [{ id: 1, txId: 1, data: '###' }] })); } catch { threwPhoto = true; }
 check('還原規劃：照片內容損壞整份拒絕', threwPhoto);
 
-// 實際寫入資料庫（只影響這個測試網址 localhost 的資料庫）
+// 實際寫入資料庫（最上面已檢查只在 localhost 執行，不會動到正式網址的資料）
 const { db } = await import('./js/db.js');
-const ALL = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos'];
+const ALL = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos', 'accounts', 'channels'];
 const reset = async () => { for (const s of ALL) await db.clear(s); };
 await reset();
 await db.put('rules', { key: '全聯', categoryId: 'daily', type: 'expense', hits: 3 });
@@ -149,7 +154,8 @@ const CATS = [
   { id: 'income-other', name: '其他收入', icon: '💵', type: 'income', order: 99 },
 ];
 const CM = Object.fromEntries(CATS.map(c => [c.id, c]));
-check('CSV 標題：新版', csv.detectFormat(csv.HEADER_V2) === 2);
+check('CSV 標題：第 3 版', csv.detectFormat(csv.HEADER_V3) === 3);
+check('CSV 標題：第 2 版', csv.detectFormat(csv.HEADER_V2) === 2);
 check('CSV 標題：舊版 9 欄', csv.detectFormat(csv.HEADER_V1) === 1);
 check('CSV 標題：Excel 多存的空欄不影響', csv.detectFormat([...csv.HEADER_V1, '', '']) === 1);
 check('CSV 標題：別的檔案不認', csv.detectFormat(['Date', 'Amount']) === null);
@@ -164,7 +170,7 @@ const text = csv.buildCsv(SRC, CM);
 const plan = csv.planCsvImport(text, CATS, []);
 const pick = t => JSON.stringify([t.date, t.type, t.amount, t.categoryId, t.store, t.note, t.invoiceNo, t.items, t.source]);
 const sorted = [...SRC].sort((a, b) => a.date.localeCompare(b.date));
-check('CSV 來回：筆數相同、沒有錯誤', plan.toAdd.length === 4 && !plan.badRows.length && plan.format === 2, JSON.stringify(plan.badRows));
+check('CSV 來回：筆數相同、沒有錯誤', plan.toAdd.length === 4 && !plan.badRows.length && plan.format === 3, JSON.stringify(plan.badRows));
 check('CSV 來回：每個欄位完全一致（含品名有「; 」、負數、公式字元、引號、換行、同名分類）',
   plan.toAdd.every((t, i) => pick(t) === pick(sorted[i])), plan.toAdd.map(pick).join(' / '));
 check('CSV 來回：同一個檔案再匯入全部略過', csv.planCsvImport(text, CATS, plan.toAdd).dupCount === 4);
@@ -231,5 +237,89 @@ await db.put('transactions', goodTx(1, { invoiceNo: 'ZZ00000001', date: '2025-05
 await db.put('transactions', goodTx(2, { invoiceNo: 'ZZ00000001', date: '2026-05-01' }));
 check('資料庫：同一個發票號碼的紀錄全部查得到', (await db.txsByInvoice('ZZ00000001')).length === 2);
 await reset();
+// 帳戶、支付工具、轉帳（第 4 批）
+const acc = await import('./js/accounts.js');
+const ACCS = [
+  { id: 'cash', name: '現金', kind: 'cash', opening: 1000 },
+  { id: 'bank', name: '台新', kind: 'bank', opening: 50000 },
+  { id: 'card', name: '中信卡', kind: 'card', opening: -300 }, // 開始記帳時已欠 300
+  { id: 'jko', name: '街口餘額', kind: 'wallet', opening: 0 },
+];
+const CHS = [{ id: 'line', name: 'LINE Pay', accountId: 'card' }];
+const T = (type, amount, extra = {}) => ({ date: '2026-12-10', type, amount, ...extra });
+const TXS = [
+  T('expense', 100, { accountId: 'card', channelId: 'line', categoryId: 'food' }), // LINE Pay 刷中信卡
+  T('expense', 0.1, { accountId: 'card', categoryId: 'food' }),
+  T('expense', 0.2, { accountId: 'card', categoryId: 'food' }),
+  T('income', 30, { accountId: 'card', categoryId: 'income-other' }), // 刷卡退款
+  T('transfer', 200, { accountId: 'bank', toAccountId: 'card', note: '繳卡費' }),
+  T('transfer', 500, { accountId: 'bank', toAccountId: 'jko' }), // 儲值
+  T('expense', 80, { accountId: 'jko', categoryId: 'food' }),
+  T('income', 40000, { accountId: 'bank', categoryId: 'salary' }),
+  T('expense', 999, { categoryId: 'food' }), // 舊紀錄：未指定
+  T('expense', 5, { accountId: 'gone', categoryId: 'food' }), // 帳戶已不存在
+];
+const { balances: B, unassigned } = acc.accountBalances(ACCS, TXS);
+check('帳戶：現金沒動', B.cash === 1000, B.cash);
+check('帳戶：信用卡欠款＝期初 300＋刷 100.3−退 30−繳 200', B.card === -170.3, B.card);
+check('帳戶：銀行＝期初−繳卡費−儲值＋薪水', B.bank === 50000 - 200 - 500 + 40000, B.bank);
+check('帳戶：電子錢包＝儲值−消費', B.jko === 420, B.jko);
+check('帳戶：未指定的紀錄不計入、只計數', unassigned === 1, unassigned);
+check('帳戶：找不到的帳戶不會出錯也不會多出來', !('gone' in B));
+check('帳戶：找不到帳戶的紀錄另外計數', acc.accountBalances(ACCS, TXS).orphan === 1);
+// 轉帳不影響支出、預算（統計只看 expense／income）
+check('轉帳：不算支出', TXS.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0) === 100 + 0.1 + 0.2 + 80 + 999 + 5);
+const accsM = Object.fromEntries(ACCS.map(a => [a.id, a])), chsM = Object.fromEntries(CHS.map(c => [c.id, c]));
+check('付款說明：支付工具＋帳戶', acc.payLabel(TXS[0], accsM, chsM) === 'LINE Pay → 中信卡', acc.payLabel(TXS[0], accsM, chsM));
+check('付款說明：轉帳', acc.payLabel(TXS[4], accsM, chsM) === '台新 → 中信卡');
+check('付款說明：未指定是空白', acc.payLabel(TXS[8], accsM, chsM) === '');
+const n1 = acc.normalizePay({ type: 'transfer', categoryId: 'food', channelId: 'line', accountId: 'bank', toAccountId: 'card' });
+check('整理欄位：轉帳不留分類與支付工具', !('categoryId' in n1) && !('channelId' in n1) && n1.toAccountId === 'card');
+const n2 = acc.normalizePay({ type: 'income', channelId: 'line', accountId: '', toAccountId: 'card' });
+check('整理欄位：收入不留支付工具、空帳戶刪掉', !('channelId' in n2) && !('accountId' in n2) && !('toAccountId' in n2));
+// 還原：帳戶與轉帳的檢查
+check('還原：帳戶與轉帳正常通過', errOf(bk({ accounts: ACCS, channels: CHS,
+  transactions: [goodTx(1, { accountId: 'card', channelId: 'line' }), { id: 2, ...T('transfer', 100, { accountId: 'bank', toAccountId: 'card' }) }] })) === '');
+m = errOf(bk({ transactions: [{ id: 1, ...T('transfer', 100, { accountId: 'bank' }) }] }));
+check('還原：轉帳缺轉入帳戶整份拒絕', m.includes('缺少轉出或轉入'), m);
+m = errOf(bk({ transactions: [{ id: 1, ...T('transfer', 100, { accountId: 'bank', toAccountId: 'bank' }) }] }));
+check('還原：轉帳兩邊相同整份拒絕', m.includes('同一個帳戶'), m);
+m = errOf(bk({ accounts: [{ id: 'x', name: '奇怪', kind: 'stock' }] }));
+check('還原：帳戶種類不對整份拒絕', m.includes('帳戶種類不正確'), m);
+m = errOf(bk({ transactions: [goodTx(1, { accountId: 5 })] }));
+check('還原：帳戶欄位不是文字整份拒絕', m.includes('帳戶格式錯誤'), m);
+check('還原：舊備份沒有帳戶表時保留手機上的帳戶', planRestore(bk({})).missing.includes('accounts'));
+m = errOf(bk({ accounts: ACCS, channels: CHS, transactions: [goodTx(1, { accountId: 'nope' })] }));
+check('還原：紀錄指到備份裡沒有的帳戶整份拒絕', m.includes('帳戶在備份檔裡找不到'), m);
+m = errOf(bk({ accounts: [], transactions: [{ id: 1, ...T('transfer', 100, { accountId: 'bank', toAccountId: 'card' }) }] }));
+check('還原：帳戶表是空的但轉帳有帳戶，整份拒絕', m.includes('找不到'), m);
+m = errOf(bk({ accounts: ACCS, channels: [{ id: 'x', name: 'X', accountId: 'nope' }] }));
+check('還原：支付工具綁到不存在的帳戶整份拒絕', m.includes('綁定的帳戶在備份檔裡找不到'), m);
+check('整理欄位：轉帳不留發票號碼與品項', (n => !('invoiceNo' in n) && n.items.length === 0)(acc.normalizePay({ type: 'transfer', invoiceNo: 'AB12345678', items: [{ name: 'x', qty: 1, price: 1 }], accountId: 'a', toAccountId: 'b' })));
+check('繳卡費提醒：支出備註「信用卡費」會提醒、轉帳不會', acc.looksLikeCardPayment({ type: 'expense', note: '信用卡費' }) && !acc.looksLikeCardPayment({ type: 'transfer', note: '繳卡費' }) && !acc.looksLikeCardPayment({ type: 'expense', note: '午餐' }));
+// CSV 第 3 版：帳戶、支付工具、轉帳來回一致
+const SRC3 = [TXS[0], TXS[4], TXS[8], TXS[7]].map(t => ({ store: '', note: '', items: [], source: 'manual', ...t }));
+const text3 = csv.buildCsv(SRC3, CM, accsM, chsM);
+const p3 = csv.planCsvImport(text3, CATS, [], ACCS, CHS);
+const pick3 = t => JSON.stringify([t.type, t.amount, t.categoryId ?? null, t.accountId ?? null, t.channelId ?? null, t.toAccountId ?? null, t.note]);
+check('CSV 第 3 版：帳戶、支付工具、轉帳來回一致', p3.toAdd.length === 4 && !p3.badRows.length && !p3.payLostRows.length
+  && p3.toAdd.map(pick3).join() === SRC3.map(pick3).join(), p3.toAdd.map(pick3).join(' / ') + JSON.stringify(p3.badRows));
+check('CSV 第 3 版：同一個檔案再匯入全部略過', csv.planCsvImport(text3, CATS, p3.toAdd, ACCS, CHS).dupCount === 4);
+// 別支手機：帳戶代碼不同，但名稱一樣 → 用名稱對上
+const ACCS2 = ACCS.map(a => ({ ...a, id: 'x-' + a.id })), CHS2 = CHS.map(c => ({ ...c, id: 'x-' + c.id }));
+const p4 = csv.planCsvImport(text3, CATS, [], ACCS2, CHS2);
+check('CSV 第 3 版：代碼不同時用名稱對帳戶', p4.toAdd[0].accountId === 'x-card' && p4.toAdd[0].channelId === 'x-line' && p4.toAdd[1].toAccountId === 'x-card');
+// 找不到帳戶：支出變未指定並回報、轉帳整列略過
+const p5 = csv.planCsvImport(text3, CATS, [], [], []);
+check('CSV 第 3 版：找不到帳戶的支出匯入成未指定並回報', p5.payLostRows.length === 2 && !('accountId' in p5.toAdd[0]), JSON.stringify(p5.payLostRows));
+check('CSV 第 3 版：找不到帳戶的轉帳略過', p5.badRows.length === 1 && p5.badRows[0].reason.includes('轉帳'), JSON.stringify(p5.badRows));
+check('CSV 第 2 版：不能有轉帳', csv.planCsvImport([csv.HEADER_V2, ['2026-12-01', '轉帳', '', '10', '', '', '', '', '', '']].map(r => r.join(',')).join('\n'), CATS, []).badRows.length === 1);
+// 資料庫：升級後有帳戶資料表、預設現金帳戶
+acc.invalidateAccounts();
+check('資料庫：預設建立現金帳戶', (await acc.getAccounts()).some(a => a.id === 'cash' && a.kind === 'cash'));
+await db.put('transactions', goodTx(1, { accountId: 'cash' }));
+check('資料庫：用到的帳戶不能刪', await acc.accountInUse('cash'));
+await reset();
+await db.clear('accounts'); acc.invalidateAccounts();
 document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
 </script></body></html>

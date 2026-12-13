@@ -6,6 +6,8 @@ import { monthUsage, checkBudgetAlert } from '../budget-calc.js';
 import { compressPhotos, viewPhoto } from '../photos.js';
 import { learn, suggestCategory } from '../rules.js';
 import { openQuickEditor, openRecurringEditor } from './manage.js';
+import { lastPay, rememberPay, normalizePay, getAccounts, looksLikeCardPayment, CARD_PAYMENT_HINT } from '../accounts.js';
+import { payText, pickPay, pickAccount, accText } from './pay-picker.js';
 
 // opts.photos：要預先附上的照片（File/Blob），例如 AI 辨識用的那張
 // opts.rawDate：辨識到但不是有效日期的原始文字，用來提示使用者自己選日期
@@ -13,6 +15,18 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
   const t = { type: 'expense', amount: 0, categoryId: '', date: ymd(), note: '', store: '', items: [], ...tx };
   if (t.date == null) t.date = ymd();
   const isEdit = !!t.id;
+  // 新紀錄（掃發票、AI 辨識、繳費按鈕）沒帶付款方式時，帶這個類型上次用的；編輯舊紀錄則保持原樣（可能是未指定）
+  let payTouched = isEdit || !!t.accountId;
+  const fillPay = async () => {
+    if (payTouched) return;
+    const p = await lastPay(t.type);
+    const usable = new Set((await getAccounts()).map(a => a.id));
+    if (t.toAccountId && !usable.has(t.toAccountId)) t.toAccountId = '';
+    t.accountId = p.accountId || ''; t.channelId = p.channelId || '';
+    if (t.type === 'transfer' && !t.toAccountId) t.toAccountId = p.toAccountId || '';
+    if (t.type === 'transfer' && t.accountId === t.toAccountId) t.accountId = ''; // 例如「繳費」時上次是從這張卡轉出
+  };
+  await fillPay();
   // 編輯既有紀錄時，原本的分類可能已被刪除：保留原值（顯示為未分類），不偷偷換成別的分類
   const origCat = isEdit ? { id: t.categoryId, type: t.type } : null;
   // 壞掉的照片（沒有影像資料）不顯示，避免整個編輯器打不開
@@ -22,7 +36,7 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
   const urls = [];
   let catTouched = isEdit || !!t.categoryId;
   // 用來判斷有沒有未儲存的修改（點背景關閉時要不要先問）
-  const snapshot = () => JSON.stringify([t.type, t.amount, t.categoryId, t.date, t.store, t.note, pending.length, removed.size]);
+  const snapshot = () => JSON.stringify([t.type, t.amount, t.categoryId, t.date, t.store, t.note, t.accountId, t.channelId, t.toAccountId, pending.length, removed.size]);
   let initial = null; // 第一次畫好表單後，以輸入框實際的值為準記下來
   let busy = false;   // 儲存或刪除進行中：這段期間不能關閉視窗，避免以為取消了其實已經存進去
   // 只有辨識到的原始日期真的無效時才提它；使用者自己清空日期就只說「請選擇日期」
@@ -32,14 +46,15 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
 
   const render = async () => {
     urls.forEach(u => URL.revokeObjectURL(u)); urls.length = 0;
-    const cats = await getCategories(t.type);
+    const isTransfer = t.type === 'transfer';
+    const cats = isTransfer ? [] : await getCategories(t.type);
     // 日期無效（例如 2026-02-31）時不偷偷換成今天，留空並請使用者自己選
     if (t.date && !isValidYmd(t.date)) t.date = '';
     const dateMsg = dateMsgText();
     const keepDeleted = !!origCat?.id && t.categoryId === origCat.id && t.type === origCat.type;
     const catMissing = !cats.some(c => c.id === t.categoryId);
-    if (catMissing && !keepDeleted) t.categoryId = cats[0].id;
-    const catMsg = catMissing && keepDeleted ? '原本的分類已被刪除，這筆目前是「未分類」。可以選一個新分類，不選就維持原樣。' : '';
+    if (!isTransfer && catMissing && !keepDeleted) t.categoryId = cats[0].id;
+    const catMsg = !isTransfer && catMissing && keepDeleted ? '原本的分類已被刪除，這筆目前是「未分類」。可以選一個新分類，不選就維持原樣。' : '';
     const thumbs = [
       ...existing.filter(p => !removed.has(p.id)).map(p => ({ key: 'e' + p.id, blob: p.blob })),
       ...pending.map((b, i) => ({ key: 'p' + i, blob: b })),
@@ -53,13 +68,21 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
       <div class="seg" style="margin-bottom:10px">
         <button data-type="expense" class="${t.type === 'expense' ? 'on' : ''}">支出</button>
         <button data-type="income" class="${t.type === 'income' ? 'on' : ''}">收入</button>
+        <button data-type="transfer" class="${isTransfer ? 'on' : ''}">轉帳</button>
       </div>
       <div class="field"><label>金額</label>
         <input id="f-amount" type="number" inputmode="decimal" min="0" step="1" value="${esc(t.amount || '')}"></div>
-      <div class="field"><label>分類</label>
+      ${isTransfer ? `<div class="field"><label>帳戶</label><div class="transfer-row">
+          <button class="pay-btn grow" id="f-from"><span class="small muted">從</span> ${await accText(t.accountId)}</button>
+          <span class="muted">→</span>
+          <button class="pay-btn grow" id="f-to"><span class="small muted">到</span> ${await accText(t.toAccountId)}</button>
+        </div><p class="small muted" style="margin:4px 0 0">轉帳不算支出或收入，只改變兩個帳戶的金額。</p></div>`
+      : `<div class="field"><label>分類</label>
         <div class="cat-grid">${cats.map(c => `
           <button data-cat="${esc(c.id)}" class="${c.id === t.categoryId ? 'on' : ''}">${catIcon(c)}${esc(c.name)}</button>`).join('')}
         </div>${catMsg ? `<p class="small txt-warn" id="f-cat-msg" style="margin:4px 0 0">⚠️ ${esc(catMsg)}</p>` : ''}</div>
+      <div class="field"><label>${t.type === 'expense' ? '付款方式' : '入帳帳戶'}</label>
+        <button class="pay-btn block" id="f-pay">${await payText(t, t.type)} <span class="muted pay-chev">›</span></button></div>`}
       <div class="row">
         <div class="field grow"><label>日期</label><input id="f-date" type="date" value="${esc(t.date)}">
           <p class="small txt-warn" id="f-date-msg" style="margin:4px 0 0" ${dateMsg ? '' : 'hidden'}>${dateMsg ? `⚠️ ${esc(dateMsg)}` : ''}</p></div>
@@ -76,10 +99,10 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
         <table class="items-table">${t.items.map(i => `<tr><td>${esc(i.name)}</td><td>×${esc(i.qty)}</td><td>${money(i.price * i.qty)}</td></tr>`).join('')}</table>
       </details>` : ''}
       <button class="btn primary block" data-act="save">${isEdit ? '儲存變更' : '記一筆'}</button>
-      <div class="row" style="margin-top:8px">
+      ${isTransfer ? '' : `<div class="row" style="margin-top:8px">
         <button class="btn sm grow" data-act="quick">⭐ 存成常用項目</button>
         <button class="btn sm grow" data-act="recur">🔁 設為固定收支</button>
-      </div>
+      </div>`}
       ${isEdit ? '<button class="btn danger block" style="margin-top:8px" data-act="delete">刪除這筆</button>' : ''}
     `);
 
@@ -91,7 +114,7 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
     };
     // 還沒手動選分類時，依店家／備註自動帶入學到的分類
     const autoCat = async () => {
-      if (catTouched) return;
+      if (catTouched || t.type === 'transfer') return;
       sync();
       const c = await suggestCategory(t);
       if (c && c !== t.categoryId && (await getCategories(t.type)).some(x => x.id === c)) {
@@ -102,7 +125,36 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
     $('#f-store', box).onchange = autoCat;
     $('#f-note', box).onchange = autoCat;
 
-    $$('[data-type]', box).forEach(b => b.onclick = () => { sync(); t.type = b.dataset.type; t.categoryId = ''; catTouched = false; render(); });
+    $$('[data-type]', box).forEach(b => b.onclick = async () => {
+      sync();
+      const from = t.type;
+      t.type = b.dataset.type;
+      // 切回原本的類型時恢復原本的分類，看一下別的類型再切回來不會默默換掉分類
+      t.categoryId = origCat && t.type === origCat.type ? origCat.id : '';
+      catTouched = !!t.categoryId;
+      // 編輯時保留原本的帳戶：例如誤記成支出的繳卡費改成轉帳，轉出帳戶不變
+      if (from === 'transfer' || t.type === 'transfer') t.channelId = '';
+      await fillPay();
+      render();
+    });
+    const payBtn = $('#f-pay', box);
+    if (payBtn) payBtn.onclick = async () => {
+      sync();
+      const p = await pickPay({ type: t.type, pay: t });
+      if (!p) return;
+      t.accountId = p.accountId; t.channelId = p.channelId; payTouched = true;
+      render();
+    };
+    const pickSide = (key, other, title) => async () => {
+      sync();
+      const id = await pickAccount({ title, selected: t[key], exclude: t[other] });
+      if (!id) return;
+      t[key] = id; payTouched = true;
+      render();
+    };
+    const fFrom = $('#f-from', box), fTo = $('#f-to', box);
+    if (fFrom) fFrom.onclick = pickSide('accountId', 'toAccountId', '從哪個帳戶轉出');
+    if (fTo) fTo.onclick = pickSide('toAccountId', 'accountId', '轉到哪個帳戶');
     $$('[data-cat]', box).forEach(b => b.onclick = () => {
       t.categoryId = b.dataset.cat; catTouched = true;
       $$('[data-cat]', box).forEach(x => x.classList.toggle('on', x === b));
@@ -144,6 +196,11 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
       sync();
       if (!(t.amount > 0)) return toast('請輸入金額');
       if (!isValidYmd(t.date)) return toast('請選擇日期');
+      if (!isEdit && looksLikeCardPayment(t) && !confirm(CARD_PAYMENT_HINT)) return;
+      if (t.type === 'transfer') {
+        if (!t.accountId || !t.toAccountId) return toast('請選擇轉出和轉入的帳戶');
+        if (t.accountId === t.toAccountId) return toast('轉出和轉入不能是同一個帳戶');
+      }
       e.target.disabled = true;
       busy = true;
       let res;
@@ -151,11 +208,12 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
       catch (err) { e.target.disabled = false; return toast(saveErrorMsg(err), 'over'); }
       finally { busy = false; }
       done();
-      toastSaved(isEdit ? '已更新' : `已記錄 ${money(t.amount)}`, res);
+      toastSaved(isEdit ? '已更新' : t.type === 'transfer' ? `已記錄轉帳 ${money(t.amount)}` : `已記錄 ${money(t.amount)}`, res);
       onSaved?.();
     };
-    $('[data-act=quick]', box).onclick = () => { sync(); openQuickEditor({ ...t, label: t.note || t.store }); };
-    $('[data-act=recur]', box).onclick = () => {
+    const qBtn = $('[data-act=quick]', box), rBtn = $('[data-act=recur]', box);
+    if (qBtn) qBtn.onclick = () => { sync(); openQuickEditor({ ...t, label: t.note || t.store }); };
+    if (rBtn) rBtn.onclick = () => {
       sync();
       if (!isValidYmd(t.date)) return toast('請先選擇日期');
       openRecurringEditor({ ...t, startDate: t.date });
@@ -178,13 +236,15 @@ export async function openTxEditor(tx, { title = '編輯', onSaved, photos = [],
 
 export async function saveTx(t, { newPhotos = [], removedPhotoIds = [], silentBudget = false } = {}) {
   const before = silentBudget ? null : await monthUsage();
-  const rec = { ...t, amount: roundMoney(t.amount) };
+  const rec = normalizePay({ ...t, amount: roundMoney(t.amount) });
   const id = await db.saveTxWithPhotos(rec, { newPhotos: newPhotos.filter(Boolean), removedPhotoIds });
   // 到這裡紀錄已經存好了。之後的學習分類、預算提醒只是附帶功能，
   // 失敗也不能讓畫面說「沒存進去」，否則使用者再按一次就會重複記帳
   let alert = null;
   try {
-    if (rec.source !== 'recurring') await learn(rec);
+    if (rec.source !== 'recurring' && rec.type !== 'transfer') await learn(rec);
+    // 記住這次的付款方式（新紀錄才記；改舊紀錄、自動補記、常用項目不算「上次用的」）
+    if (!rec.id && !['recurring', 'quick'].includes(rec.source)) await rememberPay(rec);
     if (before) alert = await checkBudgetAlert(rec, before);
   } catch (err) { console.warn('存檔後的附帶步驟失敗', err); }
   window.dispatchEvent(new Event('ledger:changed'));

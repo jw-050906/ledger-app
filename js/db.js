@@ -2,7 +2,7 @@ import { toast, roundMoney } from './util.js';
 
 // 輕量 IndexedDB 包裝：交易、分類、預算、設定都存在手機本機
 const DB_NAME = 'ledger-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let dbPromise;
 
 function open() {
@@ -31,6 +31,13 @@ function open() {
         // 常用項目：{ id, label, type, amount, categoryId, note, order }
         db.createObjectStore('quick', { keyPath: 'id', autoIncrement: true });
       }
+      if (e.oldVersion < 3) {
+        // 帳戶：{ id, name, kind: cash|bank|card|wallet, icon, opening, order, archived }
+        db.createObjectStore('accounts', { keyPath: 'id' });
+        // 支付工具（LINE Pay、街口…）：{ id, name, icon, accountId（綁定的預設帳戶）, order, archived }
+        db.createObjectStore('channels', { keyPath: 'id' });
+        // 交易多了可省略的 accountId、channelId，以及新類型 transfer（accountId → toAccountId）；舊資料不用改
+      }
     };
     req.onblocked = () => alert('請關閉其他開著記帳本的分頁後重新整理');
     req.onsuccess = () => {
@@ -55,6 +62,7 @@ function open() {
 export function txRecord(tx) {
   const rec = { createdAt: Date.now(), source: 'manual', items: [], note: '', store: '', ...tx };
   if (!rec.invoiceNo) delete rec.invoiceNo; // 不讓空值進索引
+  for (const k of ['accountId', 'channelId', 'toAccountId']) if (!rec[k]) delete rec[k]; // 沒選就不存，等於「未指定」
   if (rec.amount !== undefined) rec.amount = roundMoney(rec.amount); // 所有新紀錄（含固定收支、CSV 匯入）都只存到小數兩位
   return rec;
 }
@@ -74,7 +82,7 @@ async function store(name, mode = 'readonly') {
 // 備份提醒用：記下「從什麼時候開始有還沒備份的變動」（設定 unbackedSince）。
 // 只看會被完整備份的資料；設定（金鑰、模型、提醒時間）本身的變動不算。
 // 每次都重新讀取（不快取），其他分頁做了備份也能正確重新計時。
-const BACKED_UP_STORES = new Set(['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos']);
+const BACKED_UP_STORES = new Set(['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos', 'accounts', 'channels']);
 let lastWriteAt = 0; // 這個分頁最後一次寫入資料的時間（備份時用來判斷備份期間有沒有新變動）
 export const lastDataWriteAt = () => lastWriteAt;
 async function noteChange(names) {

@@ -6,6 +6,7 @@ import { manageSectionsHtml, bindManageSections } from './manage.js';
 import { APP_VERSION, checkForUpdate } from '../update.js';
 import { planRestore, applyRestore, STORE_NAMES } from '../restore.js';
 import { buildCsv, planCsvImport, decodeCsvBytes } from '../csv.js';
+import { getAccounts, getChannels, invalidateAccounts, accMap, chMap } from '../accounts.js';
 import { download, downloadFullBackup, markBackedUp, backupStatus, agoText, storagePersisted, requestPersistentStorage } from '../backup.js';
 
 export async function renderSettings(root) {
@@ -104,6 +105,7 @@ export async function renderSettings(root) {
       return toast(`還原失敗，原本的資料沒有變動（${err.message || err.name}）`, 'over');
     }
     invalidateCategories();
+    invalidateAccounts();
     await markBackedUp(); // 目前的資料就是這份備份的內容
     toast('已還原備份');
     window.dispatchEvent(new Event('ledger:changed'));
@@ -162,7 +164,7 @@ export async function renderSettings(root) {
   $$('[data-cat]', root).forEach(b => b.onclick = () => editCat(cats.find(c => c.id === b.dataset.cat)));
 
   $('#s-export', root).onclick = async () => {
-    const csv = buildCsv(await db.all('transactions'), await catMap());
+    const csv = buildCsv(await db.all('transactions'), await catMap(), await accMap(), await chMap());
     // 和完整備份用同一個下載方式（iOS 要等使用者確認下載，網址要留久一點）
     download(new Blob([csv], { type: 'text/csv' }), `記帳備份-${ymd()}.csv`);
   };
@@ -173,16 +175,18 @@ export async function renderSettings(root) {
     if (!f) return;
     let plan;
     try {
-      plan = planCsvImport(decodeCsvBytes(await f.arrayBuffer()), await getCategories(), await db.all('transactions'));
+      plan = planCsvImport(decodeCsvBytes(await f.arrayBuffer()), await getCategories(), await db.all('transactions'),
+        await getAccounts({ all: true }), await getChannels({ all: true }));
     } catch (err) {
       return alert(`無法匯入這個 CSV，沒有寫入任何紀錄。\n\n${err.message || err.name}`);
     }
-    const { toAdd, badRows, dupCount, itemLostRows } = plan;
+    const { toAdd, badRows, dupCount, itemLostRows, payLostRows } = plan;
+    const payNote = payLostRows.length ? `\n有 ${payLostRows.length} 筆的帳戶或支付工具在這支手機找不到，會匯入成「未指定」（第 ${payLostRows.slice(0, 10).join('、')}${payLostRows.length > 10 ? '…' : ''} 列）` : '';
     const badNote = badRows.length ? `\n格式錯誤略過 ${badRows.length} 筆：\n${badRows.slice(0, 5).map(b => `　第 ${b.line} 列：${b.reason}`).join('\n')}${badRows.length > 5 ? '\n　…' : ''}` : '';
     const dupNote = dupCount ? `\n已存在而略過 ${dupCount} 筆` : '';
     const lostNote = itemLostRows.length ? `\n有 ${itemLostRows.length} 筆的部分品項讀不出來，會只匯入讀得出來的品項（第 ${itemLostRows.slice(0, 10).join('、')}${itemLostRows.length > 10 ? '…' : ''} 列）` : '';
     if (!toAdd.length) return alert(`沒有可匯入的紀錄。${dupNote}${badNote}`);
-    if (!confirm(`可匯入 ${toAdd.length} 筆${dupNote}${lostNote}${badNote}\n\n要匯入嗎？`)) return;
+    if (!confirm(`可匯入 ${toAdd.length} 筆${dupNote}${lostNote}${payNote}${badNote}\n\n要匯入嗎？`)) return;
     try {
       await db.transact(['transactions'], t => { for (const tx of toAdd) t.objectStore('transactions').add(tx); });
     } catch (err) {

@@ -1,11 +1,12 @@
 import { $, $$, esc, money, levelOf, toast, closeByBackdrop } from './util.js';
 import { runRecurring } from './recurring.js';
 import { getCategories } from './categories.js';
+import { getAccounts, invalidateAccounts } from './accounts.js';
 import { monthUsage } from './budget-calc.js';
 import { renderAdd } from './views/add.js';
 import { renderList, resetListFilter } from './views/list.js';
 import { renderStats } from './views/stats.js';
-import { renderBudget } from './views/budget.js';
+import { renderMoney } from './views/budget.js';
 import { renderSettings } from './views/settings.js';
 import { requestPersistentStorage } from './backup.js';
 import { watchForUpdates } from './update.js';
@@ -14,7 +15,7 @@ const ROUTES = {
   add: ['記帳', renderAdd],
   list: ['明細', renderList],
   stats: ['統計', renderStats],
-  budget: ['預算', renderBudget],
+  budget: ['帳戶', renderMoney],
   settings: ['設定', renderSettings],
 };
 
@@ -102,10 +103,15 @@ async function catchUpRecurring() {
   const n = await runRecurring();
   if (n) { toast(`🔁 已自動記入 ${n} 筆固定收支`); window.dispatchEvent(new Event('ledger:changed')); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUpRecurring().catch(() => {}); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  invalidateAccounts(); // 其他分頁可能新增、停用或刪除了帳戶
+  catchUpRecurring().catch(() => {});
+});
 
 try {
   await getCategories(); // 第一次開啟時寫入預設分類
+  await getAccounts(); // 第一次開啟時建立「現金」帳戶
   // 固定收支補記失敗（例如空間不足）不能擋住整個 App，否則連刪資料騰空間都做不到
   try { await catchUpRecurring(); } catch (e) { console.warn(e); toast('固定收支補記失敗，下次開啟時會再試', 'warn'); }
   await route();

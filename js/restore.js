@@ -3,15 +3,22 @@ import { isValidYmd, money } from './util.js';
 import { db } from './db.js';
 import { base64ToBlob } from './photos.js';
 import { BACKUP_STORES } from './backup.js';
+import { KIND_IDS } from './accounts.js';
 
 // 備份檔會帶的資料表（不含照片，照片另外處理）：和完整備份用同一份清單
 const RESTORE_STORES = BACKUP_STORES;
-export const STORE_NAMES = { transactions: '紀錄', categories: '分類', budgets: '預算', rules: '分類習慣', recurring: '固定收支', quick: '常用項目', photos: '照片' };
+export const STORE_NAMES = { transactions: '紀錄', categories: '分類', budgets: '預算', rules: '分類習慣', recurring: '固定收支', quick: '常用項目',
+  accounts: '帳戶', channels: '支付工具', photos: '照片' };
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const isStr = v => typeof v === 'string';
 const isId = v => v === undefined || (Number.isInteger(v) && v > 0);
 const isType = v => v === 'expense' || v === 'income';
+// 付款欄位（accountId、channelId、toAccountId）可以沒有；有的話要是文字
+const payProblem = r => ['accountId', 'channelId', 'toAccountId'].some(k => r[k] != null && !isStr(r[k])) ? '帳戶格式錯誤' : '';
+// 轉帳要有轉出、轉入兩個不同的帳戶
+const transferProblem = r => r.type !== 'transfer' ? ''
+  : !(r.accountId && r.toAccountId) ? '轉帳缺少轉出或轉入帳戶' : r.accountId === r.toAccountId ? '轉帳的轉出和轉入是同一個帳戶' : '';
 const isItem = i => isObj(i) && Number.isFinite(i.qty ?? 0) && Number.isFinite(i.price ?? 0);
 
 // 日期：格式要對，也要是真的存在的日子
@@ -24,7 +31,8 @@ const amountProblem = v => !Number.isFinite(v) ? '金額不是數字' : !(v > 0)
 const CHECKS = {
   transactions: r => !isId(r.id) ? '編號不正確'
     : dateProblem(r.date) || amountProblem(r.amount)
-    || (!isType(r.type) ? '類型不是支出或收入' : '')
+    || (!isType(r.type) && r.type !== 'transfer' ? '類型不是支出、收入或轉帳' : '')
+    || payProblem(r) || transferProblem(r)
     || (r.categoryId != null && !isStr(r.categoryId) ? '分類格式錯誤' : '')
     || (r.items !== undefined && !(Array.isArray(r.items) && r.items.every(isItem)) ? '品項格式錯誤' : '')
     || (r.invoiceNo !== undefined && !isStr(r.invoiceNo) ? '發票號碼格式錯誤' : '')
@@ -39,9 +47,15 @@ const CHECKS = {
     || amountProblem(r.amount)
     || (!isStr(r.categoryId) ? '分類格式錯誤' : '')
     || dateProblem(r.startDate, '開始日期')
-    || (r.lastRun != null ? dateProblem(r.lastRun, '上次入帳日期') : ''),
+    || (r.lastRun != null ? dateProblem(r.lastRun, '上次入帳日期') : '')
+    || payProblem(r),
   quick: r => !isId(r.id) ? '編號不正確' : !isType(r.type) ? '類型不是支出或收入' : !isStr(r.label) ? '名稱格式錯誤'
-    : amountProblem(r.amount) || (!isStr(r.categoryId) ? '分類格式錯誤' : ''),
+    : amountProblem(r.amount) || (!isStr(r.categoryId) ? '分類格式錯誤' : '') || payProblem(r),
+  accounts: r => !(isStr(r.id) && r.id) ? '代碼不正確' : !(isStr(r.name) && r.name) ? '名稱格式錯誤'
+    : !KIND_IDS.includes(r.kind) ? '帳戶種類不正確'
+    : r.opening !== undefined && !Number.isFinite(r.opening) ? '期初金額不是數字' : '',
+  channels: r => !(isStr(r.id) && r.id) ? '代碼不正確' : !(isStr(r.name) && r.name) ? '名稱格式錯誤'
+    : r.accountId != null && !isStr(r.accountId) ? '綁定帳戶格式錯誤' : '',
   photos: r => !isId(r.id) ? '編號不正確' : !Number.isInteger(r.txId) ? '對應的紀錄編號不正確' : !isStr(r.data) ? '沒有影像資料' : '',
 };
 
@@ -56,6 +70,21 @@ function hintOf(r) {
 }
 
 const MAX_LISTED = 5;
+
+// 備份檔有帳戶表時，紀錄、固定收支、常用項目、支付工具指到的帳戶都要在裡面（支付工具同理），
+// 否則還原後那些金額會默默不計入任何帳戶。舊備份沒有帳戶表就不檢查（還原後保留手機上的帳戶）
+function refProblems(data, problems) {
+  const ids = list => Array.isArray(list) ? new Set(list.map(x => x.id)) : null;
+  const accIds = ids(data.accounts), chIds = ids(data.channels);
+  const missing = (set, id) => set && id != null && !set.has(id);
+  const scan = (s, fields) => (data[s] || []).forEach((r, i) => {
+    const bad = fields.filter(([k, set]) => missing(set, r[k]));
+    if (bad.length) problems.push(`第 ${i + 1} 筆${STORE_NAMES[s]}${hintOf(r) ? `（${hintOf(r)}）` : ''}：${bad.map(([, , label]) => label).join('、')}在備份檔裡找不到`);
+  });
+  const accF = [['accountId', accIds, '帳戶'], ['toAccountId', accIds, '轉入帳戶'], ['channelId', chIds, '支付工具']];
+  for (const s of ['transactions', 'recurring', 'quick']) scan(s, accF);
+  scan('channels', [['accountId', accIds, '綁定的帳戶']]);
+}
 
 // 檢查整份備份。找到任何問題就丟出錯誤，訊息列出問題總數與前幾筆（第幾筆、日期金額、原因）。
 // 這一步不會動到任何資料。
@@ -74,6 +103,7 @@ export function validateBackup(data) {
       problems.push(`第 ${i + 1} 筆${STORE_NAMES[s]}${hint ? `（${hint}）` : ''}：${why}`);
     });
   }
+  if (!problems.length) refProblems(data, problems);
   if (!problems.length) return;
   const more = problems.length > MAX_LISTED ? `\n…其餘 ${problems.length - MAX_LISTED} 筆略` : '';
   throw new Error(`共 ${problems.length} 筆資料有問題：\n${problems.slice(0, MAX_LISTED).join('\n')}${more}`);

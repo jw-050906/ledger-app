@@ -1,10 +1,25 @@
 import { getCategories, catIcon } from '../categories.js';
 import { $, $$, esc, money, levelOf, toast, openModal, closeModal, BUDGET_WARN_RATIO } from '../util.js';
 import { monthUsage, setBudget, barHtml } from '../budget-calc.js';
+import { renderAccounts } from './accounts.js';
+
+// 「帳戶」分頁：上方切換帳戶與預算（預設帳戶）
+let sub = 'accounts';
+export async function renderMoney(root) {
+  root.innerHTML = `<div class="seg" style="margin-bottom:12px">
+      <button data-sub="accounts" class="${sub === 'accounts' ? 'on' : ''}">帳戶</button>
+      <button data-sub="budget" class="${sub === 'budget' ? 'on' : ''}">預算</button>
+    </div><div id="money-body"></div>`;
+  $$('[data-sub]', root).forEach(b => b.onclick = () => { sub = b.dataset.sub; renderMoney(root); });
+  const body = $('#money-body', root);
+  const rerender = () => renderMoney(root);
+  if (sub === 'accounts') await renderAccounts(body, rerender);
+  else await renderBudget(body, rerender);
+}
 
 const WARN_PCT = Math.round(BUDGET_WARN_RATIO * 100);
 
-export async function renderBudget(root) {
+async function renderBudget(root, rerender) {
   const u = await monthUsage();
   const cats = await getCategories('expense');
   const total = u.budgets.total;
@@ -67,7 +82,7 @@ export async function renderBudget(root) {
       await setBudget(key, $('#b-amt', box).value);
       closeModal(); toast('預算已更新');
       window.dispatchEvent(new Event('ledger:changed'));
-      renderBudget(root);
+      rerender();
     };
   });
 }

@@ -81,6 +81,18 @@ export function closeModal() {
   $('#modal-box').innerHTML = '';
 }
 
+// 疊在原本視窗上面的第二層視窗，關掉後回到原本的編輯畫面
+export function openSheet(html) {
+  const ov = document.createElement('div');
+  ov.className = 'modal';
+  ov.style.zIndex = 45;
+  ov.innerHTML = `<div class="modal-box">${html}</div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+  return { box: ov.firstElementChild, close };
+}
+
 // 預算用到這個比例就變橘色並提醒（顏色與記帳後的提醒用同一個門檻）
 export const BUDGET_WARN_RATIO = 0.8;
 // 比例用除法算出來會有浮點誤差（266.4 / 333 = 0.7999999…），留一點容許值，顏色才會和記帳後的提醒一致

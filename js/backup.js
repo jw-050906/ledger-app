@@ -4,7 +4,7 @@ import { db, lastDataWriteAt } from './db.js';
 import { toast, ymd } from './util.js';
 import { blobToBase64 } from './photos.js';
 
-export const BACKUP_STORES = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick'];
+export const BACKUP_STORES = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'accounts', 'channels'];
 
 const DAY = 86400000;
 const FIRST_REMIND_DAYS = 7;   // 從沒備份過：有變動滿 7 天就提醒
@@ -46,7 +46,7 @@ export async function downloadFullBackup() {
     const snapshotAt = Date.now();
     // 所有資料在同一個時間點讀出，備份內容前後一致
     const snap = await db.snapshot([...BACKUP_STORES, 'photos']);
-    const data = { app: 'ledger', version: 2, exportedAt: new Date(snapshotAt).toISOString() };
+    const data = { app: 'ledger', version: 3, exportedAt: new Date(snapshotAt).toISOString() };
     for (const s of BACKUP_STORES) data[s] = snap[s];
     // 照片一張一張轉成小段資料再接起來，不組成一個超大字串，照片很多時手機才不會記憶體不足
     const parts = [JSON.stringify(data).slice(0, -1), ',"photos":['];

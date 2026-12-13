@@ -248,3 +248,33 @@ video.scanner { width: 100%; border-radius: 12px; background: #000; aspect-ratio
   .ci { --h-fg: #f1efe8; }
   .hue-none { --h-fg: #9aa39e; }
 }
+
+/* ───── 帳戶、付款方式、轉帳 ───── */
+.amount-display.transfer { color: var(--primary); }
+.tx .amt.transfer { color: var(--muted); }
+.pay-btn { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text);
+  font: inherit; text-align: left; cursor: pointer; min-height: 44px; }
+.pay-btn .pay-chev { margin-left: auto; }
+.transfer-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.transfer-row .pay-btn { margin-top: 0; min-width: 0; }
+.pay-chips { flex-wrap: wrap; overflow-x: visible; margin-bottom: 4px; }
+.pay-chips .chip { display: inline-flex; align-items: center; gap: 4px; }
+.pay-now { margin: 0; padding: 8px 10px; background: var(--primary-soft); border-radius: 10px; }
+.tx .pay-s { color: var(--muted); font-size: .75rem; }
+.acc-row { cursor: pointer; }
+.acc-row .btn.sm { flex: none; }
+.ci.xs { width: 22px; height: 22px; font-size: .8rem; }
+.acc-cash { --h-bg: #EAF3DE; --h-fg: #3B6D11; }
+.acc-bank { --h-bg: #E6F1FB; --h-fg: #185FA5; }
+.acc-card { --h-bg: #FBEAF0; --h-fg: #993556; }
+.acc-wallet { --h-bg: #EEEDFE; --h-fg: #534AB7; }
+.acc-none { --h-bg: transparent; --h-fg: #6b726e; border: 1.5px dashed var(--line); }
+@media (prefers-color-scheme: dark) {
+  .acc-cash { --h-bg: #27500A; }
+  .acc-bank { --h-bg: #0C447C; }
+  .acc-card { --h-bg: #72243E; }
+  .acc-wallet { --h-bg: #3C3489; }
+  .acc-cash, .acc-bank, .acc-card, .acc-wallet { --h-fg: #f1efe8; }
+  .acc-none { --h-fg: #9aa39e; }
+}

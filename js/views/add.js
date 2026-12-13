@@ -7,8 +7,12 @@ import { suggestCategory } from '../rules.js';
 import { compressPhotos } from '../photos.js';
 import { openQuickEditor } from './manage.js';
 import { backupStatus, downloadFullBackup, snoozeBackupReminder } from '../backup.js';
+import { lastPay, getAccounts, looksLikeCardPayment, CARD_PAYMENT_HINT } from '../accounts.js';
+import { payText, pickPay, pickAccount, accText } from './pay-picker.js';
 
-const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), dateTouched: false, note: '', catTouched: false, photos: [] };
+const state = { type: 'expense', expr: '', categoryId: '', date: ymd(), dateTouched: false, note: '', catTouched: false, photos: [],
+  pay: {} }; // pay：各類型目前選的付款方式 { expense: { accountId, channelId }, income: {…}, transfer: { accountId, toAccountId } }；沒有就帶上次用的
+const TRANSFER_KEY = '__transfer'; // 轉帳沒有分類，備註建議用這個代號
 let saving = false; // 正在存檔（放在模組層級，重新繪製畫面也不會被重設）
 
 // 內建的備註建議（還沒有記帳紀錄時也有選項可點）
@@ -21,13 +25,14 @@ const DEFAULT_NOTES = {
   home: ['房租', '水費', '電費', '瓦斯費', '管理費', '家具'],
   medical: ['看診', '藥品', '牙醫', '保健食品'],
   edu: ['書籍', '課程', '文具'],
-  bills: ['電話費', '網路費', '保險', '信用卡費'],
+  bills: ['電話費', '網路費', '保險'],
   social: ['聚餐', '禮物', '紅包', '請客'],
   other: [],
   salary: ['月薪', '加班費'],
   bonus: ['年終', '績效獎金', '三節獎金'],
   invest: ['股利', '利息', '股票獲利'],
   'income-other': ['退款', '發票中獎', '二手出售'],
+  [TRANSFER_KEY]: ['繳卡費', '儲值', '提款', '存錢', '轉帳'],
 };
 
 // 統計最近半年備註的使用次數：{ 分類id: { 備註: 次數 } }
@@ -38,7 +43,8 @@ async function noteHistory() {
   for (const t of await db.txBetween(ymd(addDays(new Date(), -NOTE_HISTORY_DAYS)), '9999-12-31')) {
     const n = (t.note || '').trim();
     if (!n || n.length > 12) continue;
-    (h[t.categoryId] ||= {})[n] = (h[t.categoryId][n] || 0) + 1;
+    const k = t.type === 'transfer' ? TRANSFER_KEY : t.categoryId;
+    (h[k] ||= {})[n] = (h[k][n] || 0) + 1;
   }
   return h;
 }
@@ -65,8 +71,17 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 
 export async function renderAdd(root) {
   refreshDefaultDate();
-  const cats = await getCategories(state.type);
-  if (!cats.some(c => c.id === state.categoryId)) state.categoryId = cats[0].id;
+  const isTransfer = state.type === 'transfer';
+  const cats = isTransfer ? [] : await getCategories(state.type);
+  if (!isTransfer && !cats.some(c => c.id === state.categoryId)) state.categoryId = cats[0].id;
+  if (!state.pay[state.type]) state.pay[state.type] = await lastPay(state.type);
+  // 暫存的付款方式可能已被停用或刪除（例如剛到帳戶頁刪掉）：改帶上次用的，不讓紀錄指到不存在的帳戶
+  const usable = new Set((await getAccounts()).map(a => a.id));
+  if ([state.pay[state.type].accountId, state.pay[state.type].toAccountId].some(id => id && !usable.has(id))) {
+    state.pay[state.type] = await lastPay(state.type);
+  }
+  const pay = state.pay[state.type];
+  const noteKey = () => isTransfer ? TRANSFER_KEY : state.categoryId;
   const quick = (await db.all('quick')).sort((a, b) => a.order - b.order);
   const allCats = Object.fromEntries((await getCategories()).map(c => [c.id, c]));
 
@@ -92,11 +107,19 @@ export async function renderAdd(root) {
       <div class="seg">
         <button data-type="expense" class="${state.type === 'expense' ? 'on' : ''}">支出</button>
         <button data-type="income" class="${state.type === 'income' ? 'on' : ''}">收入</button>
+        <button data-type="transfer" class="${isTransfer ? 'on' : ''}">轉帳</button>
       </div>
       <div class="amount-display ${state.type}" id="amount">${esc(state.expr) || '0'}</div>
-      <div class="cat-grid">${cats.map(c => `
+      ${isTransfer ? `<div class="transfer-row">
+          <button class="pay-btn grow" id="tf-from"><span class="small muted">從</span> ${await accText(pay.accountId)}</button>
+          <span class="muted">→</span>
+          <button class="pay-btn grow" id="tf-to"><span class="small muted">到</span> ${await accText(pay.toAccountId)}</button>
+        </div>
+        <p class="small muted" style="margin:6px 0 0">繳卡費、儲值、提款都用轉帳：只改變兩個帳戶的金額，不算支出，不影響預算。</p>`
+      : `<div class="cat-grid">${cats.map(c => `
         <button data-cat="${esc(c.id)}" class="${c.id === state.categoryId ? 'on' : ''}">${catIcon(c)}${esc(c.name)}</button>`).join('')}
       </div>
+      <button class="pay-btn block" id="pay-btn"><span class="small muted">${state.type === 'expense' ? '付款' : '入帳'}</span> ${await payText(pay, state.type)} <span class="muted pay-chev">›</span></button>`}
       <div class="row" style="margin-top:10px">
         <input class="inp" id="date" type="date" value="${esc(state.date)}" style="flex:0 0 46%">
         <input class="inp grow" id="note" placeholder="備註（選填）" value="${esc(state.note)}">
@@ -129,11 +152,25 @@ export async function renderAdd(root) {
   }
 
   $$('[data-type]', root).forEach(b => b.onclick = () => { state.type = b.dataset.type; renderAdd(root); });
+  const payBtn = $('#pay-btn', root);
+  if (payBtn) payBtn.onclick = async () => {
+    const p = await pickPay({ type: state.type, pay });
+    if (p) { state.pay[state.type] = p; renderAdd(root); }
+  };
+  const tfFrom = $('#tf-from', root), tfTo = $('#tf-to', root);
+  if (tfFrom) tfFrom.onclick = async () => {
+    const id = await pickAccount({ title: '從哪個帳戶轉出', selected: pay.accountId, exclude: pay.toAccountId });
+    if (id) { pay.accountId = id; renderAdd(root); }
+  };
+  if (tfTo) tfTo.onclick = async () => {
+    const id = await pickAccount({ title: '轉到哪個帳戶', selected: pay.toAccountId, exclude: pay.accountId });
+    if (id) { pay.toAccountId = id; renderAdd(root); }
+  };
   // 備註常用選項：依目前分類，先列你最常用的備註，再補內建建議
   const history = await noteHistory();
   const noteEl = $('#note', root);
   const drawNoteChips = () => {
-    const notes = notesFor(state.categoryId, history);
+    const notes = notesFor(noteKey(), history);
     $('#note-chips', root).innerHTML = notes.map(n =>
       `<button class="chip${n === state.note ? ' on' : ''}" data-note="${esc(n)}">${esc(n)}</button>`).join('');
     $$('[data-note]', root).forEach(b => b.onclick = () => {
@@ -153,7 +190,7 @@ export async function renderAdd(root) {
   noteEl.oninput = e => { state.note = e.target.value; drawNoteChips(); };
   // 輸入備註後，依學到的習慣自動選分類（手動點過分類就不動）
   $('#note', root).onchange = async () => {
-    if (state.catTouched) return;
+    if (state.catTouched || isTransfer) return;
     const c = await suggestCategory({ note: state.note, type: state.type });
     if (c && cats.some(x => x.id === c)) {
       state.categoryId = c;
@@ -170,10 +207,13 @@ export async function renderAdd(root) {
   $$('[data-quick]', root).forEach(b => b.onclick = () => once(async () => {
     const q = await db.get('quick', Number(b.dataset.quick));
     if (!q) return toast('這個常用項目已被刪除');
-    const res = await saveTx({ type: q.type, amount: q.amount, categoryId: q.categoryId, date: ymd(), note: q.note || q.label, source: 'quick' });
+    // 常用項目有設定付款方式就用它的，沒有就用這個類型上次用的
+    const p = q.accountId ? { accountId: q.accountId, channelId: q.channelId } : await lastPay(q.type);
+    const res = await saveTx({ type: q.type, amount: q.amount, categoryId: q.categoryId, date: ymd(), note: q.note || q.label, source: 'quick',
+      accountId: p.accountId, channelId: p.channelId });
     toastSaved(`已記錄 ${q.label} ${money(q.amount)}（可在明細修改）`, res);
   }));
-  $('#add-quick', root).onclick = () => openQuickEditor({ type: state.type, categoryId: state.categoryId }, () => renderAdd(root));
+  $('#add-quick', root).onclick = () => openQuickEditor(isTransfer ? {} : { type: state.type, categoryId: state.categoryId }, () => renderAdd(root));
 
   $$('[data-k]', root).forEach(b => b.onclick = async () => {
     const k = b.dataset.k;
@@ -203,12 +243,18 @@ export async function renderAdd(root) {
   async function submit() {
     const amount = evalExpr(state.expr);
     if (!(amount > 0)) return toast('請輸入金額');
+    if (looksLikeCardPayment({ type: state.type, note: state.note }) && !confirm(CARD_PAYMENT_HINT)) return;
+    if (isTransfer) {
+      if (!pay.accountId || !pay.toAccountId) return toast('請選擇轉出和轉入的帳戶');
+      if (pay.accountId === pay.toAccountId) return toast('轉出和轉入不能是同一個帳戶');
+    }
     const res = await saveTx({
-      type: state.type, amount, categoryId: state.categoryId, date: state.date,
-      note: state.note.trim(), source: 'manual',
+      type: state.type, amount, categoryId: isTransfer ? undefined : state.categoryId, date: state.date,
+      note: state.note.trim(), source: 'manual', ...pay,
     }, { newPhotos: state.photos });
-    toastSaved(`已記錄 ${money(amount)}`, res);
+    toastSaved(isTransfer ? `已記錄轉帳 ${money(amount)}` : `已記錄 ${money(amount)}`, res);
     state.expr = ''; state.note = ''; state.date = ymd(); state.dateTouched = false; state.catTouched = false; state.photos = [];
+    state.pay = {}; // 下一筆重新帶「上次用的」
     renderAdd(root);
   }
 
