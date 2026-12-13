@@ -4,11 +4,12 @@ import { db } from './db.js';
 import { base64ToBlob } from './photos.js';
 import { BACKUP_STORES } from './backup.js';
 import { KIND_IDS } from './accounts.js';
+import { runFifo, oversellText, isStockId } from './invest-calc.js';
 
 // 備份檔會帶的資料表（不含照片，照片另外處理）：和完整備份用同一份清單
 const RESTORE_STORES = BACKUP_STORES;
 export const STORE_NAMES = { transactions: '紀錄', categories: '分類', budgets: '預算', rules: '分類習慣', recurring: '固定收支', quick: '常用項目',
-  accounts: '帳戶', channels: '支付工具', photos: '照片' };
+  accounts: '帳戶', channels: '支付工具', investTrades: '投資交易', securities: '股票資料', photos: '照片' };
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const isStr = v => typeof v === 'string';
@@ -56,6 +57,17 @@ const CHECKS = {
     : r.opening !== undefined && !Number.isFinite(r.opening) ? '期初金額不是數字' : '',
   channels: r => !(isStr(r.id) && r.id) ? '代碼不正確' : !(isStr(r.name) && r.name) ? '名稱格式錯誤'
     : r.accountId != null && !isStr(r.accountId) ? '綁定帳戶格式錯誤' : '',
+  investTrades: r => !(Number.isInteger(r.id) && r.id > 0) ? '編號不正確'
+    : dateProblem(r.date)
+    || (!(isStr(r.stockId) && isStockId(r.stockId)) ? '股票代號格式錯誤' : '')
+    || (r.side !== 'buy' && r.side !== 'sell' ? '不是買進或賣出' : '')
+    || (!(Number.isInteger(r.shares) && r.shares > 0) ? '股數必須是正整數' : '')
+    || (!(Number.isFinite(r.price) && r.price > 0) ? '成交價必須大於 0' : '')
+    || (!(Number.isFinite(r.fee) && r.fee >= 0) ? '手續費格式錯誤' : '')
+    || (!(Number.isFinite(r.tax) && r.tax >= 0) ? '證交稅格式錯誤' : ''),
+  securities: r => !(isStr(r.stockId) && isStockId(r.stockId)) ? '股票代號格式錯誤' : r.kind !== 'stock' && r.kind !== 'etf' ? '類別不正確'
+    : r.name !== undefined && !isStr(r.name) ? '名稱格式錯誤'
+    : r.splits !== undefined && !(Array.isArray(r.splits) && r.splits.every(x => isObj(x) && isStr(x.date) && isStr(x.type))) ? '分割資料格式錯誤' : '',
   photos: r => !isId(r.id) ? '編號不正確' : !Number.isInteger(r.txId) ? '對應的紀錄編號不正確' : !isStr(r.data) ? '沒有影像資料' : '',
 };
 
@@ -63,6 +75,7 @@ const CHECKS = {
 function hintOf(r) {
   const parts = [];
   if (isStr(r.date)) parts.push(r.date);
+  if (isStr(r.stockId)) parts.push(r.stockId);
   if (Number.isFinite(r.amount)) parts.push(money(r.amount));
   const name = [r.name, r.label, r.store, r.note].find(v => isStr(v) && v);
   if (name) parts.push(name.length > 12 ? name.slice(0, 12) + '…' : name);
@@ -104,6 +117,15 @@ export function validateBackup(data) {
     });
   }
   if (!problems.length) refProblems(data, problems);
+  // 投資交易要能依先進先出排得通：不能有賣出超過當時持股的紀錄
+  if (!problems.length && Array.isArray(data.investTrades)) {
+    const seen = new Set();
+    data.investTrades.forEach((r, i) => { if (seen.has(r.id)) problems.push(`第 ${i + 1} 筆投資交易：編號重複`); seen.add(r.id); });
+  }
+  if (!problems.length && Array.isArray(data.investTrades)) {
+    const { error } = runFifo(data.investTrades);
+    if (error) problems.push(`投資交易有超賣：${oversellText(error)}`);
+  }
   if (!problems.length) return;
   const more = problems.length > MAX_LISTED ? `\n…其餘 ${problems.length - MAX_LISTED} 筆略` : '';
   throw new Error(`共 ${problems.length} 筆資料有問題：\n${problems.slice(0, MAX_LISTED).join('\n')}${more}`);

@@ -103,7 +103,7 @@ m = errOf(bk({ transactions: Array.from({ length: 8 }, (_, i) => goodTx(i + 1, {
 check('還原：問題超過 5 筆時列總數與前 5 筆', m.startsWith('共 8 筆') && m.includes('其餘 3 筆'), m);
 check('還原：沒有紀錄的檔案拒絕', errOf({ app: 'ledger' }).includes('沒有「紀錄」'));
 const pl = planRestore(bk({ categories: [] }));
-check('還原規劃：檔案沒有的表列為保留', pl.missing.join() === 'budgets,rules,recurring,quick,accounts,channels,photos' && pl.photos === null, JSON.stringify(pl.missing));
+check('還原規劃：檔案沒有的表列為保留', pl.missing.join() === 'budgets,rules,recurring,quick,accounts,channels,investTrades,securities,photos' && pl.photos === null, JSON.stringify(pl.missing));
 const onePx = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 const pl2 = planRestore(bk({ photos: [{ id: 1, txId: 1, type: 'image/png', data: onePx }, { id: 2, txId: 99, type: 'image/png', data: onePx }] }));
 check('還原規劃：找不到紀錄的照片', pl2.orphanPhotos === 1 && pl2.stores.includes('photos'), pl2.orphanPhotos);
@@ -112,7 +112,7 @@ check('還原規劃：照片內容損壞整份拒絕', threwPhoto);
 
 // 實際寫入資料庫（最上面已檢查只在 localhost 執行，不會動到正式網址的資料）
 const { db } = await import('./js/db.js');
-const ALL = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos', 'accounts', 'channels'];
+const ALL = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos', 'accounts', 'channels', 'investTrades', 'securities', 'prices'];
 const reset = async () => { for (const s of ALL) await db.clear(s); };
 await reset();
 await db.put('rules', { key: '全聯', categoryId: 'daily', type: 'expense', hits: 3 });
@@ -321,5 +321,145 @@ await db.put('transactions', goodTx(1, { accountId: 'cash' }));
 check('資料庫：用到的帳戶不能刪', await acc.accountInUse('cash'));
 await reset();
 await db.clear('accounts'); acc.invalidateAccounts();
+
+// ===== 投資損益（費率 0.001425、折扣 1、最低 20、捨去；全部用假資料）=====
+const ic = await import('./js/invest-calc.js');
+const invest = await import('./js/invest.js');
+const CFG = { feeRate: 0.001425, feeDiscount: 1, minFee: 20 };
+const mk = (id, date, stockId, side, shares, price, kind = 'stock') => {
+  const amt = shares * price;
+  return { id, date, stockId, side, shares, price, fee: ic.calcFee(amt, CFG), tax: side === 'sell' ? ic.calcTax(amt, kind) : 0, note: '' };
+};
+// 案例 A：FIFO
+const A = [mk(1, '2026-01-02', '2330', 'buy', 1000, 100), mk(2, '2026-02-02', '2330', 'buy', 1000, 110), mk(3, '2026-03-02', '2330', 'sell', 1500, 120)];
+check('A：買進手續費 142、156', A[0].fee === 142 && A[1].fee === 156, `${A[0].fee}, ${A[1].fee}`);
+check('A：賣出手續費 256、稅 540', A[2].fee === 256 && A[2].tax === 540, `${A[2].fee}, ${A[2].tax}`);
+const fa = ic.runFifo(A);
+const ra = fa.stocks.get('2330').realized[0];
+check('A：淨收 179,204', ra.proceeds === 179204, ra.proceeds);
+check('A：FIFO 成本 155,220', Math.abs(ra.cost - 155220) < 1e-6, ra.cost);
+check('A：已實現損益 23,984（不是平均成本法的 21,480.5）', Math.round(ra.pnl) === 23984 && Math.abs(ra.pnl - 21480.5) > 1, ra.pnl);
+const ha = ic.holdingOf(fa.stocks.get('2330'));
+const va = ic.valuation(ha, 125, 'stock', CFG);
+check('A：剩 500 股、成本 55,078', ha.shares === 500 && Math.abs(ha.cost - 55078) < 1e-6, JSON.stringify(ha));
+check('A：預估費用 89、稅 187', va.estFee === 89 && va.estTax === 187, `${va.estFee}, ${va.estTax}`);
+check('A：未實現損益 7,146', Math.round(va.unrealized) === 7146, va.unrealized);
+check('A：未扣費用版本 7,422', Math.round(va.unrealizedGross) === 7422, va.unrealizedGross);
+check('A：輸入順序打亂結果一樣（依日期排）', Math.round(ic.runFifo([A[2], A[1], A[0]]).stocks.get('2330').realized[0].pnl) === 23984);
+// 案例 B、C：費用
+check('B：買 10 股 @50 套用最低手續費 20', ic.calcFee(500, CFG) === 20, ic.calcFee(500, CFG));
+check('B：折扣 6 折', ic.calcFee(100000, { ...CFG, feeDiscount: 0.6 }) === 85, ic.calcFee(100000, { ...CFG, feeDiscount: 0.6 }));
+check('C：ETF 賣 1000 股 @50 證交稅 50', ic.calcTax(50000, 'etf') === 50, ic.calcTax(50000, 'etf'));
+check('C：00 開頭猜成 ETF', ic.guessKind('0050') === 'etf' && ic.guessKind('00679B') === 'etf' && ic.guessKind('2330') === 'stock');
+// 案例 D：超賣
+const D1 = ic.runFifo([mk(1, '2026-01-02', '2330', 'buy', 500, 100), mk(2, '2026-01-03', '2330', 'sell', 600, 100)]);
+check('D：持有 500 賣 600 判定超賣', D1.error?.held === 500, JSON.stringify(D1.error));
+check('同一天先買後賣：補登的買進（編號較大）不會被當成超賣', !ic.runFifo([mk(2, '2026-01-02', '2330', 'buy', 500, 100), mk(1, '2026-01-02', '2330', 'sell', 500, 100)]).error);
+check('同一天賣出仍先扣較早的批次', Math.round(ic.runFifo([mk(1, '2026-01-01', '2330', 'buy', 500, 100), mk(3, '2026-01-02', '2330', 'buy', 500, 200), mk(2, '2026-01-02', '2330', 'sell', 500, 150)]).stocks.get('2330').realized[0].cost) === 50071);
+check('今日損益：當天買進用成交價算', ic.dayChange(1000, [{ date: '2026-12-09', close: 590 }, { date: '2026-12-10', close: 595 }], [{ date: '2026-12-10', side: 'buy', shares: 1000, price: 600 }]).change === -5000);
+check('今日損益：當天賣出用成交價算', ic.dayChange(0, [{ date: '2026-12-09', close: 590 }, { date: '2026-12-10', close: 595 }], [{ date: '2026-12-10', side: 'sell', shares: 1000, price: 600 }]).change === 10000);
+check('欄位：手續費空白提示要填', ic.tradeProblem({ date: '2026-12-01', stockId: '2330', side: 'buy', shares: 10, price: 100, fee: NaN, tax: 0 }, '2026-12-13').includes('請填手續費'));
+// 欄位檢查
+const TODAY = '2026-12-13';
+const goodT = { date: '2026-12-01', stockId: '2330', side: 'buy', shares: 10, price: 100, fee: 20, tax: 0 };
+check('欄位：正常通過', ic.tradeProblem(goodT, TODAY) === '');
+check('欄位：股數要正整數', ic.tradeProblem({ ...goodT, shares: 1.5 }, TODAY).includes('正整數') && ic.tradeProblem({ ...goodT, shares: 0 }, TODAY).includes('正整數'));
+check('欄位：價格要大於 0', ic.tradeProblem({ ...goodT, price: 0 }, TODAY).includes('大於 0'));
+check('欄位：日期不能晚於今天', ic.tradeProblem({ ...goodT, date: '2026-12-14' }, TODAY).includes('晚於今天'));
+check('欄位：代號格式', ic.tradeProblem({ ...goodT, stockId: '23' }, TODAY).includes('代號'));
+// 今日損益、過期、分割
+check('今日損益用收盤價自己算（不用 spread）', ic.dayChange(500, [{ date: '2026-12-09', close: 2120 }, { date: '2026-12-10', close: 2110 }]).change === -5000);
+check('只有一筆價格時不算今日損益', ic.dayChange(500, [{ date: '2026-12-10', close: 2110 }]) === null);
+check('價格超過 5 天算過期', ic.isStale('2026-12-07', TODAY) && !ic.isStale('2026-12-08', TODAY));
+check('G：0050 第一筆 2025-06-01、06-18 分割 → 警示', ic.splitsAfter([{ date: '2025-06-18', type: '分割' }], '2025-06-01').length === 1);
+check('G：分割在第一筆交易之前不警示', ic.splitsAfter([{ date: '2025-06-18', type: '分割' }], '2025-07-01').length === 0);
+
+// 資料庫：存檔與刪除的超賣檢查
+await reset();
+await invest.saveTrade(mk(undefined, '2026-01-02', '2330', 'buy', 500, 100));
+let msg = ''; try { await invest.saveTrade(mk(undefined, '2026-01-03', '2330', 'sell', 600, 100)); } catch (e) { msg = e.message; }
+check('D：超賣拒絕存檔', msg.includes('只持有 500 股') && (await db.count('investTrades')) === 1, msg);
+const buyId = (await db.all('investTrades'))[0].id;
+await invest.saveTrade(mk(undefined, '2026-01-03', '2330', 'sell', 300, 110));
+msg = ''; try { await invest.deleteTrade(buyId); } catch (e) { msg = e.message; }
+check('E：刪除舊買單造成超賣 → 拒絕刪除並說明', msg.includes('刪掉這筆後') && (await db.get('investTrades', buyId)) !== undefined, msg);
+const buyRec = await db.get('investTrades', buyId);
+msg = ''; try { await invest.saveTrade({ ...buyRec, shares: 200 }); } catch (e) { msg = e.message; }
+await db.put('investTrades', { ...mk(99, '2026-01-01', '9999', 'sell', 10, 10), id: 99 }); // 別檔股票的舊問題
+let okOther = true; try { await invest.saveTrade(mk(undefined, '2026-01-05', '2317', 'buy', 10, 100)); } catch { okOther = false; }
+check('別檔股票有舊的超賣問題，不擋其他股票的新增', okOther);
+await db.del('investTrades', 99);
+check('E：把舊買單改小造成超賣 → 拒絕', msg.includes('只持有 200 股') && (await db.get('investTrades', buyId)).shares === 500, msg);
+
+// 抓價（用假的 fetch，不連外）
+const realFetch = window.fetch;
+const calls = [];
+const fake = handler => { window.fetch = async url => { const u = new URL(url); calls.push(u); return handler(u); }; };
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const ok = data => json({ msg: 'success', status: 200, data });
+try {
+  await reset();
+  await db.put('investTrades', { ...mk(1, '2025-06-01', '0050', 'buy', 1000, 180, 'etf'), id: 1 });
+  await db.put('investTrades', { ...mk(2, '2026-12-01', 'ZZZZ', 'buy', 1000, 10), id: 2 });
+  fake(u => {
+    const ds = u.searchParams.get('dataset'), id = u.searchParams.get('data_id');
+    if (id === 'ZZZZ') return ok([]);
+    if (ds === 'TaiwanStockPrice') return ok([{ date: '2026-12-09', stock_id: '0050', close: 50, spread: 0 }, { date: '2026-12-10', stock_id: '0050', close: 51, spread: 0 }]);
+    if (ds === 'TaiwanStockInfo') return ok([{ stock_id: '0050', stock_name: '假ETF', industry_category: 'ETF' }]);
+    if (ds === 'TaiwanStockSplitPrice') return ok([{ date: '2025-06-18', stock_id: '0050', type: '分割' }]);
+    return ok([]);
+  });
+  await db.setSetting('finmindToken', 'test-token-123');
+  let r = await invest.refreshPrices({ force: true, today: TODAY });
+  check('F：查無代號（回空陣列）標成查無價格，不存 0 元', r.notFound.has('ZZZZ') && (await invest.pricesOf('ZZZZ')).length === 0, JSON.stringify([...r.notFound]));
+  check('抓價：價格存進快取', (await invest.pricesOf('0050')).map(p => p.close).join() === '50,51');
+  check('抓價：只送代號、日期、token', calls.every(u => [...u.searchParams.keys()].every(k => ['dataset', 'data_id', 'start_date', 'end_date', 'token'].includes(k))));
+  check('抓價：token 用網址參數', calls.every(u => u.searchParams.get('token') === 'test-token-123'));
+  const sec = await db.get('securities', '0050');
+  check('G：分割資料存起來並觸發警示', ic.splitsAfter(sec.splits, '2025-06-01').length === 1 && sec.kind === 'etf' && sec.name === '假ETF', JSON.stringify(sec));
+  const start = calls.find(u => u.searchParams.get('data_id') === '0050' && u.searchParams.get('dataset') === 'TaiwanStockPrice').searchParams.get('start_date');
+  check('抓價：沒有快取從第一筆交易日抓起', start === '2025-06-01', start);
+  // 有快取：從最後日期隔天抓
+  calls.length = 0;
+  await invest.refreshPrices({ force: true, today: TODAY });
+  const start2 = calls.find(u => u.searchParams.get('data_id') === '0050' && u.searchParams.get('dataset') === 'TaiwanStockPrice')?.searchParams.get('start_date');
+  check('抓價：有快取從最後日期隔天抓', start2 === '2026-12-11', start2);
+  check('抓價：當天已檢查過分割就不再查', !calls.some(u => u.searchParams.get('dataset') === 'TaiwanStockSplitPrice'));
+  // 網路失敗：保留快取並回報
+  fake(() => { throw new TypeError('Failed to fetch'); });
+  r = await invest.refreshPrices({ force: true, today: TODAY });
+  check('抓價失敗：回報錯誤、快取還在', r.error && (await invest.pricesOf('0050')).length === 2, r.error);
+  // 錯誤的 token：瀏覽器只看到連線失敗 → 不帶 token 重試成功，回報 token 問題
+  fake(u => { if (u.searchParams.get('token')) throw new TypeError('Failed to fetch'); return ok([]); });
+  r = await invest.refreshPrices({ force: true, today: TODAY });
+  check('token 錯誤：不帶 token 重試成功並提示 token 問題', r.tokenRejected && !r.error, JSON.stringify({ e: r.error, t: r.tokenRejected }));
+  // 額度用完
+  fake(() => json({ msg: 'Requests reach the upper limit.', status: 402 }, 402));
+  r = await invest.refreshPrices({ force: true, today: TODAY });
+  check('額度用完：分開提示', r.error === 'quota', r.error);
+} finally { window.fetch = realFetch; await db.del('settings', 'finmindToken'); }
+
+// 案例 H：用舊備份（沒有投資資料表）還原 → 投資資料保留
+const invBefore = JSON.stringify(await db.all('investTrades'));
+d = bk({ transactions: [goodTx(1)] });
+await applyRestore(d, planRestore(d));
+check('H：舊備份還原後投資紀錄保留', JSON.stringify(await db.all('investTrades')) === invBefore && (await db.count('investTrades')) === 2);
+check('H：股票資料保留', (await db.get('securities', '0050'))?.name === '假ETF');
+// 新備份：投資紀錄會被取代，也會檢查超賣
+d = bk({ investTrades: [{ ...mk(5, '2026-01-02', '2330', 'buy', 100, 10), id: 5 }], securities: [{ stockId: '2330', name: '假股', kind: 'stock' }] });
+await applyRestore(d, planRestore(d));
+check('還原：備份裡的投資紀錄取代原本的', (await db.all('investTrades')).map(x => x.id).join() === '5');
+m = errOf(bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'sell', 100, 10), id: 1 }] }));
+check('還原：投資交易超賣整份拒絕', m.includes('超賣'), m);
+m = errOf(bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'buy', 1.5, 10), id: 1 }] }));
+check('還原：投資股數不是整數整份拒絕', m.includes('股數'), m);
+m = errOf(bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'buy', 100, 10), id: 1 }, { ...mk(1, '2026-01-03', '2330', 'buy', 100, 10), id: 1 }] }));
+check('還原：投資交易編號重複整份拒絕', m.includes('編號重複'), m);
+m = errOf(bk({ investTrades: [(({ id, ...rest }) => rest)(mk(1, '2026-01-02', '2330', 'buy', 100, 10))] }));
+check('還原：投資交易沒有編號整份拒絕', m.includes('編號不正確'), m);
+m = errOf(bk({ securities: [{ stockId: '0050', kind: 'etf', splits: 'x' }] }));
+check('還原：分割資料格式錯誤整份拒絕', m.includes('分割資料'), m);
+check('備份：投資表在備份清單、收盤價不在', (await import('./js/backup.js')).BACKUP_STORES.includes('investTrades') && !(await import('./js/backup.js')).BACKUP_STORES.includes('prices'));
+await reset();
 document.title = out.querySelectorAll('.bad').length ? 'FAIL' : 'PASS';
 </script></body></html>

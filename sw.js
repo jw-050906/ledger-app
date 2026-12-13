@@ -3,12 +3,13 @@
 importScripts('./version.js');
 const CACHE = 'ledger-' + self.APP_VERSION;
 const SHELL = [
-  './', './index.html', './version.js', './manifest.webmanifest', './css/app.css?v=12',
+  './', './index.html', './version.js', './manifest.webmanifest', './css/app.css?v=13',
   './js/app.js', './js/db.js', './js/util.js', './js/categories.js', './js/budget-calc.js',
   './js/invoice-qr.js', './js/ai-ocr.js', './js/photos.js', './js/rules.js', './js/recurring.js',
   './js/views/add.js', './js/views/list.js', './js/views/stats.js', './js/views/budget.js',
   './js/backup.js', './js/restore.js', './js/csv.js', './js/update.js', './js/views/settings.js', './js/views/scan.js', './js/views/tx-form.js', './js/views/manage.js',
   './js/accounts.js', './js/views/accounts.js', './js/views/pay-picker.js',
+  './js/invest-calc.js', './js/invest.js', './js/finmind.js', './js/views/invest.js',
   './js/vendor/anthropic-sdk-1.20.0.mjs',
   './icons/icon-192.png', './icons/icon-512.png',
   'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js',
@@ -29,7 +30,8 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.hostname === 'api.anthropic.com') return;
+  // Claude API 與 FinMind（網址裡有 token）直接連線，不經過 Service Worker、也不快取
+  if (e.request.method !== 'GET' || url.hostname === 'api.anthropic.com' || url.hostname === 'api.finmindtrade.com') return;
   // 先用網路（拿到最新版），失敗再用快取。
   // 本站的檔案加上 no-cache：每次向伺服器確認有沒有變（沒變只回很小的 304），不會用到暫存 10 分鐘的舊檔，
   // 也就不會出現「舊的 index.html 配上新的程式」。

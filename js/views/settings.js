@@ -2,6 +2,7 @@ import { db } from '../db.js';
 import { getCategories, invalidateCategories, catMap, catIcon } from '../categories.js';
 import { $, $$, esc, toast, ymd, openModal, closeModal } from '../util.js';
 import { AI_MODELS } from '../ai-ocr.js';
+import { getFeeConfig } from '../invest.js';
 import { manageSectionsHtml, bindManageSections } from './manage.js';
 import { APP_VERSION, checkForUpdate } from '../update.js';
 import { planRestore, applyRestore, STORE_NAMES } from '../restore.js';
@@ -18,6 +19,8 @@ export async function renderSettings(root) {
   const photoN = await db.count('photos');
   const { lastBackup } = await backupStatus();
   const persisted = await storagePersisted();
+  const fmToken = await db.getSetting('finmindToken', '');
+  const fees = await getFeeConfig();
 
   root.innerHTML = `
     <div class="card">
@@ -32,6 +35,22 @@ export async function renderSettings(root) {
         <select id="s-model">${AI_MODELS.map(m => `<option value="${m.id}" ${m.id === model ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
       <button class="btn primary block" id="s-save-key">儲存</button>
       ${apiKey ? '<button class="btn danger block" style="margin-top:8px" id="s-clear-key">清除金鑰</button>' : ''}
+    </div>
+
+    <div class="card">
+      <h2>📈 投資</h2>
+      <p class="small muted">投資頁的收盤價來自 FinMind（每日收盤價，不是盤中即時價）。只會送出股票代號和日期，不會送出持股或交易資料。
+        token 可到 finmindtrade.com 免費註冊取得；不填也能用，但查詢額度較少。token 只存在這支手機，不會放進備份檔。</p>
+      <div class="field"><label>FinMind token${fmToken ? `<span class="small muted">（已設定，結尾 ${esc(fmToken.slice(-4))}）</span>` : ''}</label>
+        <input id="s-fm-token" type="password" autocomplete="new-password" placeholder="${fmToken ? '留空表示沿用目前的 token' : '選填'}"></div>
+      <div class="row">
+        <div class="field grow"><label>手續費率（%）</label><input id="s-fee-rate" inputmode="decimal" value="${+(fees.feeRate * 100).toFixed(6)}"></div>
+        <div class="field grow"><label>折扣（6 折填 0.6）</label><input id="s-fee-disc" inputmode="decimal" value="${fees.feeDiscount}"></div>
+        <div class="field grow"><label>最低手續費</label><input id="s-fee-min" inputmode="numeric" value="${fees.minFee}"></div>
+      </div>
+      <p class="small muted">新增交易時用這些數字試算手續費（無條件捨去），實際金額以券商對帳單為準，可在每筆交易手改。</p>
+      <button class="btn primary block" id="s-save-invest">儲存</button>
+      ${fmToken ? '<button class="btn danger block" style="margin-top:8px" id="s-clear-fm">清除 token</button>' : ''}
     </div>
 
     <div class="card">
@@ -53,7 +72,7 @@ export async function renderSettings(root) {
         ? '<p class="small">儲存保護：已開啟（手機空間不足時，瀏覽器不會自動清除這些資料）</p>'
         : `<p class="small">儲存保護：<span class="txt-warn">未開啟</span>，手機空間不足時資料可能被瀏覽器清除。
              <button class="btn sm" id="s-persist">開啟</button></p>`}
-      <p class="small" style="margin:8px 0 6px"><strong>完整備份</strong>（含照片、預算、常用、固定收支；不含 API 金鑰）</p>
+      <p class="small" style="margin:8px 0 6px"><strong>完整備份</strong>（含照片、預算、常用、固定收支、投資紀錄；不含 API 金鑰與 FinMind token）</p>
       <div class="row">
         <button class="btn grow" id="s-backup">下載完整備份</button>
         <label class="btn grow" style="text-align:center">從備份還原<input type="file" accept=".json,application/json" id="s-restore" hidden></label>
@@ -64,6 +83,7 @@ export async function renderSettings(root) {
         <label class="btn grow" style="text-align:center">匯入 CSV<input type="file" accept=".csv,text/csv" id="s-import" hidden></label>
       </div>
       <button class="btn danger block" style="margin-top:10px" id="s-wipe">清除全部紀錄</button>
+      <p class="small muted" style="margin-top:4px">只清除收支紀錄與照片；投資交易請在投資頁逐筆刪除。</p>
     </div>
     <p class="small muted" style="text-align:center">在 iPhone Safari 點「分享 → 加入主畫面」，就能像 App 一樣使用。</p>
     <p class="small muted" style="text-align:center">版本 ${esc(APP_VERSION)}・<button class="linkish" id="s-update">檢查更新</button></p>
@@ -97,7 +117,7 @@ export async function renderSettings(root) {
       if (n) notes.push(`這份備份沒有照片：手機上現有的 ${n} 張照片會保留，但它們原本屬於目前的紀錄，還原後可能會對應到不同的紀錄。`);
     }
     if (plan.orphanPhotos) notes.push(`有 ${plan.orphanPhotos} 張照片找不到對應的紀錄，還原後不會顯示。`);
-    const what = `${data.transactions.length} 筆紀錄${plan.photos ? `、${plan.photos.length} 張照片` : ''}`;
+    const what = `${data.transactions.length} 筆紀錄${plan.photos ? `、${plan.photos.length} 張照片` : ''}${plan.stores.includes('investTrades') ? `、${data.investTrades.length} 筆投資交易（會取代手機上全部的投資交易）` : ''}`;
     if (!confirm(`用這個備份（${what}）取代目前的資料？備份裡有的資料會被覆蓋。${notes.length ? '\n\n' + notes.join('\n') : ''}`)) return;
     try {
       await applyRestore(data, plan);
@@ -135,6 +155,35 @@ export async function renderSettings(root) {
     try { await db.del('settings', 'apiKey'); }
     catch { return toast('清除失敗，請再試一次', 'over'); }
     toast('已清除金鑰');
+    renderSettings(root);
+  };
+
+  $('#s-save-invest', root).onclick = async () => {
+    const rate = Number((Number($('#s-fee-rate', root).value) / 100).toFixed(10)); // 去掉除法的浮點誤差
+    const disc = Number($('#s-fee-disc', root).value);
+    const min = Number($('#s-fee-min', root).value);
+    if (!(rate > 0 && rate <= 0.01)) return toast('手續費率請填 0～1 之間的百分比（一般是 0.1425）', 'warn');
+    if (!(disc > 0 && disc <= 1)) return toast('折扣請填 0～1 之間（沒有折扣填 1）', 'warn');
+    if (!(Number.isInteger(min) && min >= 0)) return toast('最低手續費請填 0 以上的整數', 'warn');
+    const token = $('#s-fm-token', root).value.trim();
+    try {
+      await db.transact(['settings'], t => {
+        const st = t.objectStore('settings');
+        if (token) st.put({ key: 'finmindToken', value: token });
+        st.put({ key: 'feeRate', value: rate });
+        st.put({ key: 'feeDiscount', value: disc });
+        st.put({ key: 'minFee', value: min });
+      });
+    } catch { return toast('儲存失敗，請再試一次', 'over'); }
+    toast('已儲存');
+    renderSettings(root);
+  };
+  const clearFm = $('#s-clear-fm', root);
+  if (clearFm) clearFm.onclick = async () => {
+    if (!confirm('確定從這支手機清除 FinMind token？')) return;
+    try { await db.del('settings', 'finmindToken'); }
+    catch { return toast('清除失敗，請再試一次', 'over'); }
+    toast('已清除 token');
     renderSettings(root);
   };
 

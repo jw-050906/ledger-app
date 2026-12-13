@@ -4,7 +4,8 @@ import { db, lastDataWriteAt } from './db.js';
 import { toast, ymd } from './util.js';
 import { blobToBase64 } from './photos.js';
 
-export const BACKUP_STORES = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'accounts', 'channels'];
+// 投資：買賣紀錄與股票資料要備份；收盤價（prices）可以重抓，不備份。FinMind token 在設定裡，不會進備份檔
+export const BACKUP_STORES = ['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'accounts', 'channels', 'investTrades', 'securities'];
 
 const DAY = 86400000;
 const FIRST_REMIND_DAYS = 7;   // 從沒備份過：有變動滿 7 天就提醒
@@ -95,9 +96,12 @@ export function reminderDue({ lastBackup, unbackedSince, snoozeUntil = 0, txCoun
   return now - since >= (lastBackup == null ? FIRST_REMIND_DAYS : REMIND_DAYS) * DAY;
 }
 
+// 使用者自己輸入的紀錄數（一般收支＋投資交易）：只記投資的人也要有備份提醒與儲存保護
+const recordCount = async () => (await db.count('transactions')) + (await db.count('investTrades'));
+
 export async function backupStatus(now = Date.now()) {
   const [lastBackup, unbackedSince, snoozeUntil, txCount] = await Promise.all([
-    db.getSetting('lastBackup'), db.getSetting('unbackedSince'), db.getSetting('backupSnoozeUntil', 0), db.count('transactions'),
+    db.getSetting('lastBackup'), db.getSetting('unbackedSince'), db.getSetting('backupSnoozeUntil', 0), recordCount(),
   ]);
   const since = lastBackup ?? unbackedSince;
   const days = since == null ? 0 : Math.floor((now - since) / DAY);
@@ -131,7 +135,7 @@ export function requestPersistentStorage({ force = false } = {}) {
     try {
       if (await navigator.storage.persisted()) return true;
       if (!force) {
-        if ((await db.count('transactions')) === 0) return false;
+        if ((await recordCount()) === 0) return false;
         const last = await db.getSetting('persistAskedAt', 0);
         if (Date.now() - last < AUTO_PERSIST_EVERY_DAYS * DAY) return false;
         await db.setSetting('persistAskedAt', Date.now());

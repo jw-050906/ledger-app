@@ -278,3 +278,15 @@ video.scanner { width: 100%; border-radius: 12px; background: #000; aspect-ratio
   .acc-cash, .acc-bank, .acc-card, .acc-wallet { --h-fg: #f1efe8; }
   .acc-none { --h-fg: #9aa39e; }
 }
+
+/* 投資：台股慣例紅漲綠跌 */
+:root { --up: #d0342c; --down: #1e8449; }
+@media (prefers-color-scheme: dark) { :root { --up: #ff7b72; --down: #6fd39a; } }
+.pl-up { color: var(--up); } .pl-down { color: var(--down); }
+button.list-row { width: 100%; background: none; border: none; border-bottom: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; text-align: inherit; }
+button.list-row:last-child { border-bottom: none; }
+.iv-side { display: inline-block; font-size: .75rem; padding: 1px 6px; border-radius: 6px; color: #fff; }
+.iv-side.buy { background: var(--up); } .iv-side.sell { background: var(--down); }
+.iv-kpis { grid-template-columns: repeat(2, 1fr); }
+.iv-kpis .kpi { min-width: 0; }
+.iv-kpis .kpi:nth-child(3) { grid-column: span 2; }

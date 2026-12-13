@@ -2,7 +2,7 @@ import { toast, roundMoney } from './util.js';
 
 // 輕量 IndexedDB 包裝：交易、分類、預算、設定都存在手機本機
 const DB_NAME = 'ledger-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 let dbPromise;
 
 function open() {
@@ -37,6 +37,17 @@ function open() {
         // 支付工具（LINE Pay、街口…）：{ id, name, icon, accountId（綁定的預設帳戶）, order, archived }
         db.createObjectStore('channels', { keyPath: 'id' });
         // 交易多了可省略的 accountId、channelId，以及新類型 transfer（accountId → toAccountId）；舊資料不用改
+      }
+      if (e.oldVersion < 4) {
+        // 投資：股票買賣紀錄（唯一真實來源；持股、成本、損益都從這裡即時推算，不另存持股）
+        // { id, date, stockId, side: buy|sell, shares（股）, price, fee, tax, note, createdAt }
+        const it = db.createObjectStore('investTrades', { keyPath: 'id', autoIncrement: true });
+        it.createIndex('stockId', 'stockId');
+        it.createIndex('date', 'date');
+        // 股票基本資料（FinMind 帶入）：{ stockId, name, kind: stock|etf, lastFetched, splits, splitsCheckedOn }
+        db.createObjectStore('securities', { keyPath: 'stockId' });
+        // 收盤價快取，可隨時重抓：{ stockId, date, close }
+        db.createObjectStore('prices', { keyPath: ['stockId', 'date'] });
       }
     };
     req.onblocked = () => alert('請關閉其他開著記帳本的分頁後重新整理');
@@ -82,7 +93,7 @@ async function store(name, mode = 'readonly') {
 // 備份提醒用：記下「從什麼時候開始有還沒備份的變動」（設定 unbackedSince）。
 // 只看會被完整備份的資料；設定（金鑰、模型、提醒時間）本身的變動不算。
 // 每次都重新讀取（不快取），其他分頁做了備份也能正確重新計時。
-const BACKED_UP_STORES = new Set(['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos', 'accounts', 'channels']);
+const BACKED_UP_STORES = new Set(['transactions', 'categories', 'budgets', 'rules', 'recurring', 'quick', 'photos', 'accounts', 'channels', 'investTrades', 'securities']);
 let lastWriteAt = 0; // 這個分頁最後一次寫入資料的時間（備份時用來判斷備份期間有沒有新變動）
 export const lastDataWriteAt = () => lastWriteAt;
 async function noteChange(names) {
@@ -126,6 +137,10 @@ export const db = {
   async txsByInvoice(no) {
     const s = await store('transactions');
     return wrap(s.index('invoiceNo').getAll(no));
+  },
+  // 主鍵在 [lower, upper] 之間的資料（收盤價用：[代號, 日期]）
+  async range(name, lower, upper) {
+    return wrap((await store(name)).getAll(IDBKeyRange.bound(lower, upper)));
   },
   async addTx(tx) {
     return this.put('transactions', txRecord(tx));

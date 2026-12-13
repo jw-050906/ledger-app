@@ -8,6 +8,7 @@ import { renderList, resetListFilter } from './views/list.js';
 import { renderStats } from './views/stats.js';
 import { renderMoney } from './views/budget.js';
 import { renderSettings } from './views/settings.js';
+import { renderInvest } from './views/invest.js';
 import { requestPersistentStorage } from './backup.js';
 import { watchForUpdates } from './update.js';
 
@@ -16,6 +17,7 @@ const ROUTES = {
   list: ['明細', renderList],
   stats: ['統計', renderStats],
   budget: ['帳戶', renderMoney],
+  invest: ['投資', renderInvest],
   settings: ['設定', renderSettings],
 };
 
