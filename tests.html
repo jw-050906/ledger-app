@@ -373,6 +373,86 @@ check('只有一筆價格時不算今日損益', ic.dayChange(500, [{ date: '202
 check('價格超過 5 天算過期', ic.isStale('2026-12-07', TODAY) && !ic.isStale('2026-12-08', TODAY));
 check('G：0050 第一筆 2025-06-01、06-18 分割 → 警示', ic.splitsAfter([{ date: '2025-06-18', type: '分割' }], '2025-06-01').length === 1);
 check('G：分割在第一筆交易之前不警示', ic.splitsAfter([{ date: '2025-06-18', type: '分割' }], '2025-07-01').length === 0);
+// 今日損益：最新收盤日之後的買賣不能算進去
+const P2 = [{ date: '2026-12-11', close: 100 }, { date: '2026-12-12', close: 110 }];
+check('最近交易日損益：今天買的股數不算進最新收盤日', ic.dayChange(2000, P2, [{ date: '2026-12-13', side: 'buy', shares: 1000, price: 105 }]).change === 10000);
+check('最近交易日損益：今天賣的股數要加回來', ic.dayChange(500, P2, [{ date: '2026-12-13', side: 'sell', shares: 500, price: 105 }]).change === 10000);
+check('最近交易日損益：今天的配股不算', ic.dayChange(1100, P2, [{ date: '2026-12-13', side: 'stockDiv', shares: 100 }]).change === 10000);
+// 股利
+const DV = [mk(1, '2025-01-02', '2330', 'buy', 1000, 100), { id: 2, date: '2025-07-01', stockId: '2330', side: 'stockDiv', shares: 100, price: 0, fee: 0, tax: 0 },
+  { id: 3, date: '2025-08-01', stockId: '2330', side: 'cashDiv', shares: 0, price: 0, fee: 0, tax: 0, amount: 3000 }, mk(4, '2026-01-02', '2330', 'sell', 1050, 120)];
+const fd = ic.runFifo(DV), sd = fd.stocks.get('2330');
+check('股票股利：變成成本 0 的批次', !fd.error && sd.lots[1].cost === 0 && sd.lots[1].div === true);
+check('股票股利：賣出先扣最舊的買進批次', Math.abs(sd.realized[0].cost - 100142) < 1e-6, sd.realized[0].cost);
+check('股票股利：剩 50 股、成本 0', ic.holdingOf(sd).shares === 50 && ic.holdingOf(sd).cost === 0, JSON.stringify(ic.holdingOf(sd)));
+check('現金股利：今年／累計加總', ic.dividendSum(fd.stocks) === 3000 && ic.dividendSum(fd.stocks, '2025') === 3000 && ic.dividendSum(fd.stocks, '2026') === 0);
+const tret = ic.totalReturn(sd, 500);
+check('總報酬：不含息＝已實現＋未實現、含息再加股利、分母是累計買進成本',
+  Math.abs(tret.price - (sd.realized[0].pnl + 500)) < 1e-6 && Math.abs(tret.withDiv - tret.price - 3000) < 1e-6 && tret.invested === 100142 && Math.abs(tret.withDivRate - tret.withDiv / 100142) < 1e-12);
+check('股票股利：沒有它就會超賣', ic.runFifo([DV[0], DV[3]]).error?.held === 1000);
+check('超賣不會中斷其他股票的計算', (() => { const r = ic.runFifo([mk(1, '2026-01-02', '2330', 'sell', 10, 10), mk(2, '2026-01-03', '2317', 'buy', 10, 10)]); return r.error && r.stocks.get('2317').lots.length === 1; })());
+check('分割警示從目前持股最舊的批次算起', ic.oldestLotDate(ic.runFifo([mk(1, '2020-01-02', '2330', 'buy', 10, 10), mk(2, '2021-01-02', '2330', 'sell', 10, 10), mk(3, '2025-01-02', '2330', 'buy', 10, 10)]).stocks.get('2330')) === '2025-01-02');
+check('欄位：現金股利要填實收金額', ic.tradeProblem({ date: '2026-12-01', stockId: '2330', side: 'cashDiv', amount: NaN }, TODAY).includes('實收金額')
+  && ic.tradeProblem({ date: '2026-12-01', stockId: '2330', side: 'cashDiv', amount: 1200 }, TODAY) === '');
+check('欄位：股票股利要填配發股數，不用填價格', ic.tradeProblem({ date: '2026-12-01', stockId: '2330', side: 'stockDiv', shares: 50 }, TODAY) === ''
+  && ic.tradeProblem({ date: '2026-12-01', stockId: '2330', side: 'stockDiv', shares: 0 }, TODAY).includes('正整數'));
+check('欄位：股數上限', ic.tradeProblem({ ...goodT, shares: 1e9 + 1 }, TODAY).includes('股數太大') && ic.tradeProblem({ ...goodT, shares: 1e9 }, TODAY) === '');
+check('數字輸入：不接受 1e3、0x10，接受千分位', Number.isNaN(ic.parseNum('1e3')) && Number.isNaN(ic.parseNum('0x10')) && ic.parseNum('1,000') === 1000 && ic.parseNum(' 12.5 ') === 12.5 && Number.isNaN(ic.parseNum('')));
+check('數字輸入：全形數字轉半形、錯誤的千分位不接受', ic.parseNum('１０００') === 1000 && ic.parseNum('１，０００') === 1000 && Number.isNaN(ic.parseNum('1,2,3')) && ic.parseNum('12,345.6') === 12345.6);
+check('配股日當天：配股視為前一天就持有，不算成當天獲利', ic.dayChange(1100, P2, [{ date: '2026-12-12', side: 'stockDiv', shares: 100 }]).change === 11000);
+check('前後收盤日相隔太久不算單日損益', ic.dayChange(1000, [{ date: '2026-11-01', close: 100 }, { date: '2026-12-12', close: 110 }]) === null);
+check('同一檔超賣後，後面的賣出照常計算', (() => { const r = ic.runFifo([mk(1, '2026-01-02', '2330', 'buy', 100, 10), mk(2, '2026-01-03', '2330', 'sell', 200, 10), mk(3, '2026-01-04', '2330', 'sell', 50, 10)]);
+  return r.error?.trade.id === 2 && r.stocks.get('2330').realized.length === 1 && r.stocks.get('2330').realized[0].tradeId === 3; })());
+const onlyDiv = ic.runFifo([{ id: 1, date: '2026-07-01', stockId: '2330', side: 'stockDiv', shares: 10, price: 0, fee: 0, tax: 0 }]).stocks.get('2330');
+check('只有配股（沒有買進成本）：報酬率是空的，不會除以 0', ic.totalReturn(onlyDiv, 500).priceRate === null && ic.totalReturn(onlyDiv, 500).price === 500);
+const unk = ic.totalReturn(sd, null);
+check('查無價格：總報酬與報酬率是未知，不當成 0', !unk.known && unk.price === null && unk.withDiv === null && unk.priceRate === null && unk.dividends === 3000);
+// 現金股利試算
+const DT = [mk(1, '2026-01-02', '2330', 'buy', 2000, 100), mk(2, '2026-06-11', '2330', 'buy', 1000, 100), mk(3, '2026-06-20', '2330', 'sell', 500, 100),
+  { id: 4, date: '2026-03-01', stockId: '2330', side: 'stockDiv', shares: 100, price: 0, fee: 0, tax: 0 }, mk(5, '2026-01-02', '2317', 'buy', 999, 10)];
+check('除息日前持股：除息日當天買的不算、之後賣的照算、配股算、別檔不算', ic.sharesBefore(DT, '2330', '2026-06-11') === 2100, ic.sharesBefore(DT, '2330', '2026-06-11'));
+const e1 = ic.dividendEstimate(2100, 4.5);
+check('股利試算：未滿 2 萬不扣補充保費，扣匯費 10', e1.gross === 9450 && e1.nhi === 0 && e1.fee === 10 && e1.net === 9440, JSON.stringify(e1));
+const e2 = ic.dividendEstimate(5000, 4.5);
+check('股利試算：滿 2 萬扣 2.11% 補充保費（四捨五入）', e2.gross === 22500 && e2.nhi === 475 && e2.net === 22015, JSON.stringify(e2));
+const e3 = ic.dividendEstimate(333, 3.33);
+check('股利試算：元以下捨去、匯費可改', e3.gross === 1108 && ic.dividendEstimate(333, 3.33, { ...ic.DIV_DEFAULTS, transferFee: 0 }).net === 1108, JSON.stringify(e3));
+check('欄位：現金股利至少 1 元（0.004 不能存）', ic.tradeProblem({ date: '2026-12-01', stockId: '2330', side: 'cashDiv', amount: 0.004 }, TODAY).includes('至少 1 元'));
+check('欄位：除息日不能晚於入帳日', ic.tradeProblem({ date: '2026-12-01', stockId: '2330', side: 'cashDiv', amount: 100, exDate: '2026-12-05' }, TODAY).includes('除息日'));
+const recC = invest.tradeRecord({ side: 'cashDiv', date: '2026-08-01', stockId: '2330', shares: 1000, price: 600, fee: 855, tax: 0, amount: 1200, exDate: '2026-07-10', perShare: 1.2 });
+check('紀錄格式：現金股利的股數、價格、費稅歸 0，保留除息日與每股配息', recC.shares === 0 && recC.price === 0 && recC.fee === 0 && recC.tax === 0 && recC.amount === 1200 && recC.exDate === '2026-07-10' && recC.perShare === 1.2);
+const recB = invest.tradeRecord({ side: 'buy', date: '2026-08-01', stockId: '2330', shares: 10, price: 600, fee: 20, tax: 0, amount: 1200, exDate: '2026-07-10', perShare: 1.2 });
+check('紀錄格式：買進不會殘留股利欄位', !('amount' in recB) && !('exDate' in recB) && !('perShare' in recB) && !('transferFee' in recB) && recB.shares === 10);
+const recS = invest.tradeRecord({ side: 'stockDiv', date: '2026-08-01', stockId: '2330', shares: 100, price: 600, fee: 9, tax: 9, amount: 5, exDate: '2026-07-10', perShare: 0.5, transferFee: 10 });
+check('紀錄格式：股票股利保留除權日與每股配股，沒有金額與匯費', recS.shares === 100 && recS.price === 0 && recS.exDate === '2026-07-10' && recS.perShare === 0.5 && !('amount' in recS) && !('transferFee' in recS));
+check('紀錄格式：現金股利保留匯費', invest.tradeRecord({ side: 'cashDiv', date: '2026-08-01', stockId: '2330', amount: 100, transferFee: 15 }).transferFee === 15);
+// 除息日邊界：前一天買進算、前一天賣出要扣、當天賣出照樣能領
+const EB = [mk(1, '2026-06-10', '2330', 'buy', 1000, 100), mk(2, '2026-06-10', '2330', 'buy', 500, 100), mk(3, '2026-06-10', '2330', 'sell', 200, 100), mk(4, '2026-06-11', '2330', 'sell', 300, 100)];
+check('除息日邊界：前一天的買賣都算、除息日當天賣出不扣', ic.sharesBefore(EB, '2330', '2026-06-11') === 1300, ic.sharesBefore(EB, '2330', '2026-06-11'));
+check('股利試算：剛好 2 萬扣補充保費、19,999 不扣', ic.dividendEstimate(20000, 1).nhi === 422 && ic.dividendEstimate(19999, 1).nhi === 0);
+check('股利試算：補充保費剛好 .5 元時進位（25,000 → 528）', ic.dividendEstimate(25000, 1).nhi === 528 && ic.dividendEstimate(35000, 1).nhi === 739);
+check('股利試算：匯費大於股利時實收是 0', ic.dividendEstimate(1, 5, { ...ic.DIV_DEFAULTS, transferFee: 10 }).net === 0);
+const s1 = ic.stockDivEstimate(2000, 0.5), s2 = ic.stockDivEstimate(1234, 0.3);
+check('配股試算：2,000 股 × 0.5 元 ÷ 10 = 100 股', s1.shares === 100 && s1.fraction === 0 && s1.cash === 0, JSON.stringify(s1));
+check('配股試算：零股另計（1,234 × 0.3 ÷ 10 = 37.02 → 37 股，零頭 0.02 股約 0 元）', s2.shares === 37 && s2.fraction === 0.02 && s2.cash === 0, JSON.stringify(s2));
+check('配股試算：零股折現金（1,005 × 1 ÷ 10 = 100.5 → 100 股，零頭 5 元）', ic.stockDivEstimate(1005, 1).cash === 5);
+check('欄位：除權日不能晚於配股日', ic.tradeProblem({ date: '2026-08-01', stockId: '2330', side: 'stockDiv', shares: 10, exDate: '2026-08-02' }, TODAY).includes('除權日'));
+check('欄位：匯費不能是負數', ic.tradeProblem({ date: '2026-08-01', stockId: '2330', side: 'cashDiv', amount: 100, transferFee: -1 }, TODAY).includes('匯費'));
+check('數字輸入：.5、5. 可以，負號不行', ic.parseNum('.5') === 0.5 && ic.parseNum('5.') === 5 && Number.isNaN(ic.parseNum('-5')) && Number.isNaN(ic.parseNum('1,000.5,0')) && Number.isNaN(ic.parseNum('.')));
+const two = ic.runFifo([mk(1, '2026-01-02', '2330', 'sell', 10, 10), mk(2, '2026-01-03', '2317', 'sell', 10, 10)]);
+check('超賣：每一筆都列出來（兩檔都超賣）', two.errors.length === 2 && two.error === two.errors[0]);
+// 整體今日損益的基準日
+const dA = { date: '2026-12-11', change: 100 }, dB = { date: '2026-12-12', change: 50 };
+let ds = ic.daySummary([{ shares: 100, day: dA }, { shares: 0, day: dB }]);
+check('今日損益：以持股的收盤日為準，剛賣光的別檔日期較新也不改基準', ds.date === '2026-12-11' && ds.change === 100 && ds.count === 1 && ds.other === 0, JSON.stringify(ds));
+ds = ic.daySummary([{ shares: 100, day: dB }, { shares: 0, day: { ...dB, change: -30 } }, { shares: 200, day: dA }]);
+check('今日損益：同一天賣光的算進去，持股日期不同的算進「另有幾檔」', ds.date === '2026-12-12' && ds.change === 20 && ds.count === 2 && ds.other === 1, JSON.stringify(ds));
+ds = ic.daySummary([{ shares: 0, day: dB }, { shares: 100, day: null }]);
+check('今日損益：沒有持股有收盤價時，用剛賣光的那檔', ds.date === '2026-12-12' && ds.change === 50, JSON.stringify(ds));
+check('今日損益：都沒有資料', ic.daySummary([]).date === '' && ic.daySummary([]).count === 0);
+check('配股試算：沒有持股或每股配股不是數字時是 0', ic.stockDivEstimate(0, 1).shares === 0 && ic.stockDivEstimate(100, NaN).shares === 0);
+check('欄位：每股配股格式錯誤', ic.tradeProblem({ date: '2026-08-01', stockId: '2330', side: 'stockDiv', shares: 10, perShare: -1 }, TODAY).includes('每股配股'));
+check('數字輸入：全形小數點', ic.parseNum('．５') === 0.5);
 
 // 資料庫：存檔與刪除的超賣檢查
 await reset();
@@ -390,6 +470,35 @@ let okOther = true; try { await invest.saveTrade(mk(undefined, '2026-01-05', '23
 check('別檔股票有舊的超賣問題，不擋其他股票的新增', okOther);
 await db.del('investTrades', 99);
 check('E：把舊買單改小造成超賣 → 拒絕', msg.includes('只持有 200 股') && (await db.get('investTrades', buyId)).shares === 500, msg);
+// 刪除配股造成後面的賣出超賣 → 拒絕
+await reset();
+await invest.saveTrade(mk(undefined, '2026-01-02', '2330', 'buy', 1000, 100));
+const sdId = await invest.saveTrade({ date: '2026-03-01', stockId: '2330', side: 'stockDiv', shares: 100, note: '' });
+await invest.saveTrade(mk(undefined, '2026-04-01', '2330', 'sell', 1050, 110));
+msg = ''; try { await invest.deleteTrade(sdId); } catch (e) { msg = e.message; }
+check('刪除配股造成後面賣出超賣 → 拒絕並說明', msg.includes('刪掉這筆後') && (await db.get('investTrades', sdId)) !== undefined, msg);
+// 原本就有超賣的股票（舊資料）：不影響股數的新紀錄可以存；新造成的超賣照樣擋
+await db.put('investTrades', { ...mk(98, '2026-05-01', '2330', 'sell', 999, 10), id: 98 });
+await db.put('investTrades', { ...mk(97, '2026-05-02', '2330', 'sell', 888, 10), id: 97 });
+msg = ''; try { await invest.saveTrade({ date: '2026-06-01', stockId: '2330', side: 'cashDiv', amount: 100, note: '' }); } catch (e) { msg = e.message; }
+check('原本就有超賣：存現金股利不會被舊問題擋住', msg === '', msg);
+msg = ''; try { await invest.saveTrade(mk(undefined, '2026-06-02', '2330', 'sell', 5000, 10)); } catch (e) { msg = e.message; }
+check('原本就有超賣：新的超賣仍然擋下，訊息指出新的那筆', msg.includes('5,000'), msg);
+// 兩筆舊超賣可以一筆一筆修：先改小一筆（另一筆還是超賣），可以存
+const fix1 = { ...(await db.get('investTrades', 98)), shares: 10 };
+msg = ''; try { await invest.saveTrade(fix1); } catch (e) { msg = e.message; }
+check('兩筆舊超賣：修好其中一筆可以存（另一筆還在也不擋）', msg === '' && (await db.get('investTrades', 98)).shares === 10, msg);
+msg = ''; try { await invest.deleteTrade(97); } catch (e) { msg = e.message; }
+check('兩筆舊超賣：刪掉另一筆也可以', msg === '' && (await db.get('investTrades', 97)) === undefined, msg);
+// 舊超賣的紀錄改成別檔代號 → 對那檔是新的超賣，要擋
+await invest.saveTrade(mk(undefined, '2026-01-02', '2317', 'buy', 100, 10));
+msg = ''; try { await invest.saveTrade({ ...(await db.get('investTrades', 98)), stockId: '2317', shares: 5000 }); } catch (e) { msg = e.message; }
+check('超賣紀錄改代號搬到別檔 → 拒絕', msg.includes('2317') && (await db.get('investTrades', 98)).stockId === '2330', msg);
+await db.del('investTrades', 98);
+// 把一筆合法的賣出改大成超賣 → 拒絕
+const okSellId = await invest.saveTrade(mk(undefined, '2026-03-01', '2317', 'sell', 50, 10));
+msg = ''; try { await invest.saveTrade({ ...(await db.get('investTrades', okSellId)), shares: 500 }); } catch (e) { msg = e.message; }
+check('合法賣出改大成超賣 → 拒絕', msg.includes('只持有 100 股') && (await db.get('investTrades', okSellId)).shares === 50, msg);
 
 // 抓價（用假的 fetch，不連外）
 const realFetch = window.fetch;
@@ -398,6 +507,16 @@ const fake = handler => { window.fetch = async url => { const u = new URL(url); 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const ok = data => json({ msg: 'success', status: 200, data });
 try {
+  // 剛全部賣掉的股票：3 天內仍抓價（算今日損益），更早賣光的不抓
+  await reset();
+  // 今天 12-13：12-10 賣光（第 3 天）要抓，12-09 賣光（第 4 天）不抓
+  for (const t of [mk(1, '2026-01-02', '2330', 'buy', 100, 10), mk(2, '2026-12-10', '2330', 'sell', 100, 10), mk(3, '2026-01-02', '2317', 'buy', 100, 10), mk(4, '2026-12-09', '2317', 'sell', 100, 10)])
+    await db.put('investTrades', { ...t, id: t.id });
+  fake(u => ok([]));
+  await invest.refreshPrices({ force: true, today: TODAY });
+  const asked = new Set(calls.filter(u => u.searchParams.get('dataset') === 'TaiwanStockPrice').map(u => u.searchParams.get('data_id')));
+  check('抓價：3 天內剛賣光的會抓、第 4 天就不抓', asked.has('2330') && !asked.has('2317'), [...asked].join());
+  calls.length = 0;
   await reset();
   await db.put('investTrades', { ...mk(1, '2025-06-01', '0050', 'buy', 1000, 180, 'etf'), id: 1 });
   await db.put('investTrades', { ...mk(2, '2026-12-01', 'ZZZZ', 'buy', 1000, 10), id: 2 });
@@ -418,7 +537,10 @@ try {
   const sec = await db.get('securities', '0050');
   check('G：分割資料存起來並觸發警示', ic.splitsAfter(sec.splits, '2025-06-01').length === 1 && sec.kind === 'etf' && sec.name === '假ETF', JSON.stringify(sec));
   const start = calls.find(u => u.searchParams.get('data_id') === '0050' && u.searchParams.get('dataset') === 'TaiwanStockPrice').searchParams.get('start_date');
-  check('抓價：沒有快取從第一筆交易日抓起', start === '2025-06-01', start);
+  check('抓價：沒有快取只抓最近 10 天（不送第一筆交易日）', start === '2026-12-03', start);
+  const sStart = calls.find(u => u.searchParams.get('data_id') === '0050' && u.searchParams.get('dataset') === 'TaiwanStockSplitPrice')?.searchParams.get('start_date');
+  check('抓價：分割從第一筆交易那年的 1 月 1 日查起', sStart === '2025-01-01', sStart);
+  check('抓價：沒有送出 2025-06-01 這個交易日期', !calls.some(u => [...u.searchParams.values()].includes('2025-06-01')));
   // 有快取：從最後日期隔天抓
   calls.length = 0;
   await invest.refreshPrices({ force: true, today: TODAY });
@@ -453,6 +575,33 @@ m = errOf(bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'sell', 100, 10),
 check('還原：投資交易超賣整份拒絕', m.includes('超賣'), m);
 m = errOf(bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'buy', 1.5, 10), id: 1 }] }));
 check('還原：投資股數不是整數整份拒絕', m.includes('股數'), m);
+d = bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'buy', 100, 10), id: 1 },
+  { id: 2, date: '2026-07-01', stockId: '2330', side: 'stockDiv', shares: 10, price: 0, fee: 0, tax: 0, note: '' },
+  { id: 3, date: '2026-08-01', stockId: '2330', side: 'cashDiv', shares: 0, price: 0, fee: 0, tax: 0, amount: 250, note: '' },
+  { ...mk(4, '2026-09-01', '2330', 'sell', 110, 12), id: 4 }] });
+await applyRestore(d, planRestore(d));
+check('還原：股票股利、現金股利可以還原，配股後賣 110 股不算超賣', (await db.all('investTrades')).map(x => x.side).join() === 'buy,stockDiv,cashDiv,sell');
+m = errOf(bk({ investTrades: [{ id: 1, date: '2026-08-01', stockId: '2330', side: 'cashDiv', shares: 0, price: 0, fee: 0, tax: 0, amount: 0 }] }));
+check('還原：現金股利金額至少 1 元（和表單同一套規則）', m.includes('至少 1 元'), m);
+m = errOf(bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'transfer', 100, 10), id: 1 }] }));
+check('還原：不認得的紀錄種類整份拒絕', m.includes('買進、賣出或股利'), m);
+const cd = x => ({ id: 1, date: '2026-08-01', stockId: '2330', side: 'cashDiv', shares: 0, price: 0, fee: 0, tax: 0, amount: 100, note: '', ...x });
+m = errOf(bk({ investTrades: [cd({ exDate: '2026-13-01' })] }));
+check('還原：除息日格式錯誤整份拒絕', m.includes('除息日'), m);
+m = errOf(bk({ investTrades: [cd({ exDate: '2026-08-05' })] }));
+check('還原：除息日晚於入帳日整份拒絕', m.includes('除息日不能晚於'), m);
+m = errOf(bk({ investTrades: [cd({ perShare: 0 })] }));
+check('還原：每股配息是 0 整份拒絕', m.includes('每股配息'), m);
+m = errOf(bk({ investTrades: [cd({ perShare: '1.5' })] }));
+check('還原：每股配息是文字整份拒絕', m.includes('每股配息'), m);
+m = errOf(bk({ investTrades: [cd({ perShare: -2 })] }));
+check('還原：每股配息是負數整份拒絕', m.includes('每股配息'), m);
+m = errOf(bk({ investTrades: [cd({ exDate: 20260701 })] }));
+check('還原：除息日是數字整份拒絕', m.includes('除息日'), m);
+m = errOf(bk({ investTrades: [cd({ exDate: { y: 2026 } })] }));
+check('還原：除息日是物件整份拒絕', m.includes('除息日'), m);
+m = errOf(bk({ investTrades: [{ id: 1, date: '2026-08-01', stockId: '2330', side: 'stockDiv', shares: 10, price: 0, fee: 0, tax: 0, note: '', exDate: '2026-08-09' }] }));
+check('還原：股票股利除權日晚於配股日整份拒絕', m.includes('除權日'), m);
 m = errOf(bk({ investTrades: [{ ...mk(1, '2026-01-02', '2330', 'buy', 100, 10), id: 1 }, { ...mk(1, '2026-01-03', '2330', 'buy', 100, 10), id: 1 }] }));
 check('還原：投資交易編號重複整份拒絕', m.includes('編號重複'), m);
 m = errOf(bk({ investTrades: [(({ id, ...rest }) => rest)(mk(1, '2026-01-02', '2330', 'buy', 100, 10))] }));

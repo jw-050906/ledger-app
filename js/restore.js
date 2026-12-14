@@ -4,7 +4,7 @@ import { db } from './db.js';
 import { base64ToBlob } from './photos.js';
 import { BACKUP_STORES } from './backup.js';
 import { KIND_IDS } from './accounts.js';
-import { runFifo, oversellText, isStockId } from './invest-calc.js';
+import { runFifo, oversellText, isStockId, tradeProblem } from './invest-calc.js';
 
 // 備份檔會帶的資料表（不含照片，照片另外處理）：和完整備份用同一份清單
 const RESTORE_STORES = BACKUP_STORES;
@@ -60,9 +60,8 @@ const CHECKS = {
   investTrades: r => !(Number.isInteger(r.id) && r.id > 0) ? '編號不正確'
     : dateProblem(r.date)
     || (!(isStr(r.stockId) && isStockId(r.stockId)) ? '股票代號格式錯誤' : '')
-    || (r.side !== 'buy' && r.side !== 'sell' ? '不是買進或賣出' : '')
-    || (!(Number.isInteger(r.shares) && r.shares > 0) ? '股數必須是正整數' : '')
-    || (!(Number.isFinite(r.price) && r.price > 0) ? '成交價必須大於 0' : '')
+    // 欄位規則和新增表單共用同一套（日期上限不限，還原時不看今天）
+    || tradeProblem(r, '9999-12-31')
     || (!(Number.isFinite(r.fee) && r.fee >= 0) ? '手續費格式錯誤' : '')
     || (!(Number.isFinite(r.tax) && r.tax >= 0) ? '證交稅格式錯誤' : ''),
   securities: r => !(isStr(r.stockId) && isStockId(r.stockId)) ? '股票代號格式錯誤' : r.kind !== 'stock' && r.kind !== 'etf' ? '類別不正確'

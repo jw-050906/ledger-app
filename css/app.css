@@ -286,9 +286,37 @@ video.scanner { width: 100%; border-radius: 12px; background: #000; aspect-ratio
 button.list-row { width: 100%; background: none; border: none; border-bottom: 1px solid var(--line); color: inherit; font: inherit; cursor: pointer; text-align: inherit; }
 button.list-row:last-child { border-bottom: none; }
 .iv-side { display: inline-block; font-size: .75rem; padding: 1px 6px; border-radius: 6px; color: #fff; }
-.iv-side.buy { background: var(--up); } .iv-side.sell { background: var(--down); }
+/* 標籤固定用深色底，白字在淺色、深色模式都清楚（不用 --up/--down，深色模式那兩個顏色太淺） */
+.iv-side.buy { background: #c0392b; } .iv-side.sell { background: #1e7a44; }
 .iv-kpis { grid-template-columns: repeat(2, 1fr); }
 .iv-kpis .kpi { min-width: 0; }
 .iv-kpis .kpi:nth-child(3) { grid-column: span 2; }
 
 .iv-month { margin: 0; padding: 2px 14px; }
+.iv-side.cashDiv { background: #93600e; } .iv-side.stockDiv { background: #6b5bb5; }
+button.list-row .grow { min-width: 0; overflow-wrap: anywhere; }
+#t-sides button { padding: 8px 2px; font-size: .85rem; white-space: nowrap; }
+/* 投資表單並排的欄位：iPhone 的日期欄有內建最小寬度，會蓋到隔壁欄位，所以讓兩欄平分、可以縮小 */
+.iv-pair { align-items: flex-start; }
+.iv-pair > .field { flex: 1 1 0; min-width: 0; }
+.iv-pair input { min-width: 0; }
+.iv-pair input[type=date] { -webkit-appearance: none; appearance: none; display: block; text-align: left; }
+.iv-pair input[type=date]::-webkit-date-and-time-value { text-align: left; }
+/* 投資頁改版：頂部摘要、三張小卡、詳細數字收合、持股以損益為主 */
+.iv-hero .pl-up { color: #ffb4ab; } .iv-hero .pl-down { color: #9be3b4; }
+.iv-hero .hero-s { font-size: .9rem; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.iv-hero .hero-v { font-size: 2.1rem; }
+.iv-kpis3 { grid-template-columns: repeat(2, 1fr); }
+.iv-kpis3 .kpi:nth-child(3) { grid-column: span 2; display: flex; align-items: baseline; gap: 8px; }
+.iv-kpis3 .kpi:nth-child(3) .v { margin-left: auto; }
+.iv-kpis3 .kpi { min-width: 0; padding: 10px 8px; }
+.iv-kpis3 .v { font-size: 1.1rem; white-space: nowrap; }
+.kpi .s { font-size: .72rem; margin-top: 2px; }
+.iv-more { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+.iv-more summary { cursor: pointer; color: var(--muted); font-size: .88rem; padding: 4px 0; }
+.iv-more[open] summary { margin-bottom: 6px; }
+.iv-more .row { font-size: .9rem; padding: 3px 0; }
+.iv-name { font-size: 1.02rem; }
+.iv-pl { text-align: right; flex: none; }
+.iv-pl-v { font-size: 1.12rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.iv-more .row > span:last-child { white-space: nowrap; }

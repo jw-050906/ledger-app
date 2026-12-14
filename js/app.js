@@ -49,8 +49,10 @@ function ringHtml(r) {
 
 // 頂部常駐：本月支出與總預算進度
 async function renderStrip() {
+  if (current() === 'invest') return; // 投資頁的頂部改顯示投資摘要，由投資頁自己畫
   const el = $('#budget-strip');
   const u = await monthUsage();
+  if (current() === 'invest') return; // 讀資料期間切到了投資頁：不要蓋掉投資摘要
   const total = u.budgets.total;
   let sub = '<a href="#/budget">設定本月預算 ›</a>';
   if (total) {
@@ -73,6 +75,7 @@ function showFatal(err) {
   console.error(err);
   const dbErr = err instanceof DOMException || /資料庫/.test(err?.message || '');
   $('#budget-strip').hidden = true;
+  $('#mini-bar').innerHTML = ''; // 不要留著上一頁（例如投資總報酬）的內容
   $('#view').innerHTML = `<div class="card">
     <h2>⚠️ ${dbErr ? '無法讀取記帳資料' : '這個畫面發生錯誤'}</h2>
     <p class="small">${dbErr ? `這個 App 把資料存在手機本機的瀏覽器資料庫，但現在打不開。

@@ -1,7 +1,7 @@
 // 投資資料層：買賣紀錄的存取（含超賣檢查）、收盤價快取與補抓
 import { db } from './db.js';
 import { ymd, addDays, parseYmd, roundMoney } from './util.js';
-import { DEFAULT_FEES, runFifo, oversellText, guessKind, holdingOf } from './invest-calc.js';
+import { DEFAULT_FEES, runFifo, oversellText, guessKind, holdingOf, RECENT_TRADE_DAYS } from './invest-calc.js';
 import { fetchPrices, fetchInfo, fetchSplits, FinMindError } from './finmind.js';
 
 export async function getFeeConfig() {
@@ -12,18 +12,34 @@ export async function getFeeConfig() {
 }
 
 // 整理成要存的紀錄格式
+// 股利紀錄沒用到的欄位一律存 0，讓欄位齊全。
+// 注意：舊版程式不認得股利紀錄，合併發佈時要更新 version.js，讓開著的舊頁面重新載入。
+// 現金股利另外記實收金額 amount；股利都可以記試算用的除息（除權）日 exDate、每股配息（配股）perShare，
+// 現金股利再記匯費 transferFee（選填，只供編輯時重算與查看）。
 export function tradeRecord(t) {
+  const div = t.side === 'cashDiv' || t.side === 'stockDiv';
   const rec = {
-    date: t.date, stockId: t.stockId, side: t.side, shares: t.shares, price: t.price,
-    fee: roundMoney(t.fee), tax: roundMoney(t.tax), note: String(t.note || '').trim(), createdAt: t.createdAt || Date.now(),
+    date: t.date, stockId: t.stockId, side: t.side,
+    shares: t.side === 'cashDiv' ? 0 : t.shares, price: div ? 0 : t.price,
+    fee: div ? 0 : roundMoney(t.fee), tax: div ? 0 : roundMoney(t.tax),
+    note: String(t.note || '').trim(), createdAt: t.createdAt || Date.now(),
   };
+  if (div) {
+    if (t.exDate) rec.exDate = t.exDate;
+    if (Number.isFinite(t.perShare) && t.perShare > 0) rec.perShare = t.perShare;
+  }
+  if (t.side === 'cashDiv') {
+    rec.amount = roundMoney(t.amount);
+    if (Number.isFinite(t.transferFee) && t.transferFee >= 0) rec.transferFee = roundMoney(t.transferFee);
+  }
   if (t.id) rec.id = t.id;
   return rec;
 }
 
 // 在同一個 transaction 裡讀出全部紀錄、套用變更、檢查有沒有超賣，沒問題才寫入。
 // change(list) 回傳變更後的清單；只檢查這次碰到的代號（ids），其他股票的舊問題不會擋住這次的寫入。
-// 超賣就整筆取消並丟出說明。
+// 只擋「這次變更新造成的超賣」：原本就超賣的那幾筆（舊資料）不擋，才能一筆一筆修正。
+// 新造成超賣就整筆取消並丟出說明。
 function writeChecked(ids, change, write, prefix = '') {
   let problem = '';
   return db.transact(['investTrades'], (t, out) => {
@@ -31,8 +47,14 @@ function writeChecked(ids, change, write, prefix = '') {
     s.getAll().onsuccess = e => {
       const list = e.target.result;
       const touched = new Set([...ids, ...ids.flatMap(id => list.filter(x => x.id === id).map(x => x.stockId))].filter(v => typeof v === 'string'));
-      const { error } = runFifo(change(list).filter(x => touched.has(x.stockId)));
-      if (error) { problem = prefix + oversellText(error); t.abort(); return; }
+      const { errors } = runFifo(change(list).filter(x => touched.has(x.stockId)));
+      if (errors.length) {
+        // 用「編號＋代號」認舊問題：超賣的紀錄改成別檔代號，對那檔來說是新的超賣，要擋
+        const key = e => `${e.trade.id}|${e.trade.stockId}`;
+        const old = new Set(runFifo(list.filter(x => touched.has(x.stockId))).errors.map(key));
+        const added = errors.find(e => e.trade.id === undefined || !old.has(key(e)));
+        if (added) { problem = prefix + oversellText(added); t.abort(); return; }
+      }
       write(s, out);
     };
   }).catch(err => { throw problem ? new Error(problem) : err; });
@@ -80,10 +102,13 @@ const REFRESH_GAP = 10 * 60 * 1000; // 10 分鐘內抓過就不重抓（force �
 export async function refreshPrices({ force = false, today = ymd() } = {}) {
   const trades = await db.all('investTrades');
   const { stocks } = runFifo(trades);
-  const firstDate = new Map();
-  for (const t of trades) if (!firstDate.has(t.stockId) || t.date < firstDate.get(t.stockId)) firstDate.set(t.stockId, t.date);
-  // 目前有持股、以及今天有交易的代號
-  const ids = [...stocks.keys()].filter(id => holdingOf(stocks.get(id)).shares > 0 || trades.some(t => t.stockId === id && t.date === today));
+  // 查分割只送第一筆交易那年的 1 月 1 日，不送確切的交易日期
+  const firstYear = new Map();
+  for (const t of trades) { const y = t.date.slice(0, 4); if (!firstYear.has(t.stockId) || y < firstYear.get(t.stockId)) firstYear.set(t.stockId, y); }
+  // 目前有持股、以及最近幾天有買賣的代號（剛全部賣掉的也要有收盤價算今日損益）
+  const recentFrom = ymd(addDays(parseYmd(today), -RECENT_TRADE_DAYS));
+  const ids = [...stocks.keys()].filter(id => holdingOf(stocks.get(id)).shares > 0
+    || trades.some(t => t.stockId === id && t.side !== 'cashDiv' && t.date >= recentFrom));
   let token = await db.getSetting('finmindToken', '');
   const res = { error: '', tokenRejected: false, notFound: new Set(), failed: new Set(), changed: false };
   const note = r => { if (r.tokenRejected && token) { res.tokenRejected = true; token = ''; } }; // 之後的請求就不帶 token
@@ -95,9 +120,9 @@ export async function refreshPrices({ force = false, today = ymd() } = {}) {
       const cached = await pricesOf(id);
       const last = cached.at(-1)?.date;
       if (last !== today) {
-        // 沒有快取：從第一筆交易日抓起（至少往前抓 10 天，才有前一交易日的收盤價算今日損益）
-        const tenDaysAgo = ymd(addDays(new Date(), -10));
-        const start = last ? ymd(addDays(parseYmd(last), 1)) : [firstDate.get(id), tenDaysAgo].sort()[0];
+        // 畫面只用到最後兩天的收盤價：沒有快取時只抓最近 10 天（夠找到前一個交易日），不送交易日期
+        const tenDaysAgo = ymd(addDays(parseYmd(today), -10));
+        const start = last && last > tenDaysAgo ? ymd(addDays(parseYmd(last), 1)) : tenDaysAgo;
         const r = await fetchPrices(id, start, today, token);
         note(r);
         if (r.rows.length) {
@@ -111,7 +136,7 @@ export async function refreshPrices({ force = false, today = ymd() } = {}) {
         if (r.info) { sec = await ensureSecurity(id, r.info, { silent: true }); res.changed = true; }
       }
       if (sec.splitsCheckedOn !== today) {
-        const r = await fetchSplits(id, firstDate.get(id), token);
+        const r = await fetchSplits(id, `${firstYear.get(id)}-01-01`, token);
         note(r);
         sec = { ...sec, splits: r.rows, splitsCheckedOn: today };
         res.changed = true;

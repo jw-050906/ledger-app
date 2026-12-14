@@ -39,7 +39,7 @@ export async function renderSettings(root) {
 
     <div class="card">
       <h2>📈 投資</h2>
-      <p class="small muted">投資頁的收盤價來自 FinMind（每日收盤價，不是盤中即時價）。只會送出股票代號和日期，不會送出持股或交易資料。
+      <p class="small muted">投資頁的收盤價來自 FinMind（每日收盤價，不是盤中即時價）。會送出你持有（或最近有買賣）的股票代號、查詢的日期範圍（收盤價只查最近 10 天；分割資料從第一筆交易那年的 1 月 1 日查起），新增或編輯交易時，輸入的股票代號也會送出去查名稱。不會送出股數、成交價、金額或確切的交易日期。
         token 可到 finmindtrade.com 免費註冊取得；不填也能用，但查詢額度較少。token 只存在這支手機，不會放進備份檔。</p>
       <div class="field"><label>FinMind token${fmToken ? `<span class="small muted">（已設定，結尾 ${esc(fmToken.slice(-4))}）</span>` : ''}</label>
         <input id="s-fm-token" type="password" autocomplete="new-password" placeholder="${fmToken ? '留空表示沿用目前的 token' : '選填'}"></div>

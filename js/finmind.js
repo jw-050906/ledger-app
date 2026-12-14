@@ -1,5 +1,6 @@
 // FinMind 台股資料（https://finmindtrade.com）。
-// 只送出股票代號、日期與使用者自己的 token，不送出任何持股或交易資料。
+// 送出持有（或最近有買賣）的股票代號、查詢日期範圍（收盤價只查最近 10 天、分割從第一筆交易那年 1 月 1 日起）與 token，
+// 不送出股數、成交價、金額或確切的交易日期。FinMind 因此看得到持有哪些代號、大約從哪一年開始持有。
 // token 用網址參數傳：帶 Authorization 標頭會觸發預檢（OPTIONS），FinMind 回 400，瀏覽器會擋下請求。
 // 注意：錯誤訊息裡不能放網址（網址裡有 token），也不要把 token 寫進 console。
 const BASE = 'https://api.finmindtrade.com/api/v4/data';
